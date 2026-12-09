@@ -1,5 +1,6 @@
 export * from './api/fal-queue-images.js'
 export type { ImageGenerationRequest, ImageReference } from './api/image-input.js'
+export type { ImageCostCurrency, ImageGenerationResult, ImageUsage } from './api/image-usage.js'
 export * from './api/video-queue.js'
 export * from './api/volcengine-images.js'
 export * from './providers/fal.js'

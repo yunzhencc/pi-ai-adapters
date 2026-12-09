@@ -1,6 +1,7 @@
-import type { AssistantImages, ImageApi, ImageModel, ImagesOptions } from '@earendil-works/pi-ai'
+import type { ImageApi, ImageModel, ImagesOptions } from '@earendil-works/pi-ai'
 import type { ImageQueueOptions, ImageQueueWaitOptions } from './fal-queue-images.js'
 import type { ImageGenerationRequest } from './image-input.js'
+import type { ImageGenerationResult, ImageUsage } from './image-usage.js'
 import { createImageQueueClient } from './fal-queue-images.js'
 import { imageReferences } from './image-input.js'
 
@@ -21,6 +22,7 @@ function imageUrls(value: unknown): string[] {
 
 type QueueImagesConfig = Omit<ImageQueueWaitOptions, 'signal'> & Pick<ImageQueueOptions, 'mediaOrigins' | 'allowMediaUrl'> & {
   authorization: 'Bearer' | 'Key'
+  usage?: (response: unknown, model: ImageModel<ImageApi>, headers: Headers | undefined) => ImageUsage | undefined
   payload: (input: QueueImageInput, options: ImagesOptions | undefined, model: ImageModel<ImageApi>) => Record<string, unknown>
   routes?: (modelId: string, edit: boolean) => { route: string, requestRoute: string } | undefined
 }
@@ -29,9 +31,9 @@ export function queuedImages(config: QueueImagesConfig): (
   model: ImageModel<ImageApi>,
   input: ImageGenerationRequest,
   options?: ImagesOptions,
-) => Promise<AssistantImages> {
+) => Promise<ImageGenerationResult> {
   return async (model, request, options) => {
-    const result: AssistantImages = {
+    const result: ImageGenerationResult = {
       api: model.api,
       provider: model.provider,
       model: model.id,
@@ -54,6 +56,7 @@ export function queuedImages(config: QueueImagesConfig): (
       }
       headers.set('authorization', `${config.authorization} ${options.apiKey.trim()}`)
       const onResponse = options.onResponse
+      let resultHeaders: Headers | undefined
       const queue = createImageQueueClient({
         baseUrl: model.baseUrl,
         fetch: options.fetch,
@@ -66,7 +69,7 @@ export function queuedImages(config: QueueImagesConfig): (
             headers: Object.fromEntries(response.headers),
           }, model)
           : undefined,
-      })
+      }, (headers) => { resultHeaders = headers })
       const edit = input.references.length > 0
       const { route, requestRoute } = config.routes?.(model.id, edit) ?? {
         route: edit
@@ -74,13 +77,20 @@ export function queuedImages(config: QueueImagesConfig): (
           : model.id,
         requestRoute: model.id,
       }
-      const ticket = await queue.submit(route, await options.onPayload?.(payload, model) ?? payload, {
+      const replacement = await options.onPayload?.(payload, model)
+      const ticket = await queue.submit(route, replacement ?? payload, {
         requestRoute,
         signal: options.signal,
       })
       result.responseId = ticket.requestId
       const response = await queue.result(ticket, { ...config, signal: options.signal })
-      for (const url of imageUrls(response))
+      const urls = imageUrls(response)
+      const usage = replacement == null
+        ? config.usage?.(response, model, resultHeaders)
+        : undefined
+      if (usage)
+        result.usage = usage
+      for (const url of urls)
         result.output.push(await queue.downloadImage(url, options.signal))
     }
     catch (error) {

@@ -1,9 +1,11 @@
-import type { AssistantImages, Provider } from '@earendil-works/pi-ai'
-import type { VolcengineImagesClientOptions } from '../api/volcengine-images.js'
+import type { Provider } from '@earendil-works/pi-ai'
+import type { ImageGenerationResult } from '../api/image-usage.js'
+import type { VolcengineImageRequest, VolcengineImagesClientOptions } from '../api/volcengine-images.js'
 import type { VolcengineLayerClient } from '../api/volcengine-layers.js'
 import type { ImageClientCredentials, ImageGenerationClient } from './image-adapter.js'
 import { envApiKeyAuth } from '@earendil-works/pi-ai'
 import { imageReferences } from '../api/image-input.js'
+import { volcengineImageUsage } from '../api/volcengine-image-usage.js'
 import { createVolcengineImagesClient } from '../api/volcengine-images.js'
 import { createVolcengineLayerClient as createLayerClient } from '../api/volcengine-layers.js'
 import { imageAdapter } from './image-adapter.js'
@@ -63,8 +65,8 @@ function volcengineAdapter(config: VolcengineProviderOptions): ReturnType<typeof
       apiKey: envApiKeyAuth(`${target.name} API key`, target.env),
     },
     models,
-  }, api, async (model, input, options): Promise<AssistantImages> => {
-    const result: AssistantImages = {
+  }, api, async (model, input, options): Promise<ImageGenerationResult> => {
+    const result: ImageGenerationResult = {
       api: model.api,
       provider: model.provider,
       model: model.id,
@@ -107,7 +109,13 @@ function volcengineAdapter(config: VolcengineProviderOptions): ReturnType<typeof
         response_format: 'b64_json',
       } as const
       const replacement = await options?.onPayload?.(payload, model)
-      const response = await client.generate((replacement ?? payload) as typeof payload, options?.signal)
+      const request = (replacement ?? payload) as VolcengineImageRequest
+      const response = await client.generate(request, options?.signal)
+      const usage = replacement == null
+        ? volcengineImageUsage(endpoint, request, response)
+        : undefined
+      if (usage)
+        result.usage = usage
       result.responseId = response.requestId
       result.output = response.data.map((image) => {
         if (!image.b64_json)

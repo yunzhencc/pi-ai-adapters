@@ -10,18 +10,49 @@ const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAus
 
 describe('qiniu image provider', () => {
   it.each([
-    ['openai/gpt-image-2', '', ''],
-    ['openai/gpt-image-2.5', '-flare', '/flare'],
-    ['openai/gpt-image-2.5', '-sunburst', '/sunburst'],
-    ['openai/gpt-image-2.6', '-flare', '/flare'],
-    ['openai/gpt-image-2.6', '-sunburst', '/sunburst'],
-    ['fal-ai/gemini-3.1-flash-image-preview', '', ''],
-    ['google/nano-banana-2-lite', '', ''],
-  ])('routes %s%s generation and editing through the queue', async (family, suffix, variant) => {
+    ['openai/gpt-image-2', '', '', 0.00674],
+    [
+      'openai/gpt-image-2.5',
+      '-flare',
+      '/flare',
+      0.00674,
+    ],
+    [
+      'openai/gpt-image-2.5',
+      '-sunburst',
+      '/sunburst',
+      0.00674,
+    ],
+    [
+      'openai/gpt-image-2.6',
+      '-flare',
+      '/flare',
+      0.00674,
+    ],
+    [
+      'openai/gpt-image-2.6',
+      '-sunburst',
+      '/sunburst',
+      0.00674,
+    ],
+    [
+      'fal-ai/gemini-3.1-flash-image-preview',
+      '',
+      '',
+      undefined,
+    ],
+    [
+      'google/nano-banana-2-lite',
+      '',
+      '',
+      undefined,
+    ],
+  ])('routes %s%s generation and editing through the queue', async (family, suffix, variant, expectedCost) => {
     const models = createModels()
     models.setProvider(createQiniuImageProvider())
+    const gpt = family.startsWith('openai/')
     const lite = family === 'google/nano-banana-2-lite'
-    const dimensions = family.startsWith('openai/')
+    const dimensions = gpt
       ? {
           image_size: { width: 2048, height: 1152 },
         }
@@ -41,6 +72,13 @@ describe('qiniu image provider', () => {
           images: [
             { url: mediaUrl },
           ],
+          usage: {
+            input_tokens: 100,
+            output_tokens: 200,
+            total_tokens: 300,
+            input_tokens_details: { text_tokens: 20, image_tokens: 80 },
+            output_tokens_details: { image_tokens: 200 },
+          },
         }))
         .mockResolvedValueOnce(new Response(Buffer.from(png, 'base64'), {
           headers: { 'content-type': 'image/png' },
@@ -60,6 +98,7 @@ describe('qiniu image provider', () => {
         aspectRatio: '16:9',
         fetch,
       })
+      expect(result.usage?.cost.total?.toFixed(8)).toEqual(expectedCost?.toFixed(8))
       const operation = edit
         ? '/edit'
         : variant ? '/text-to-image' : ''

@@ -1,4 +1,6 @@
+import type { ImageUsage } from './image-usage.js'
 import type { VolcengineImage, VolcengineImageResponse, VolcengineImagesClientOptions } from './volcengine-images.js'
+import { volcengineLayerCost } from './volcengine-image-usage.js'
 import { createVolcengineImagesClient } from './volcengine-images.js'
 
 export interface VolcengineLayerRequest {
@@ -15,7 +17,8 @@ export interface VolcengineLayer extends VolcengineImage {
   z_index: number
 }
 
-export interface VolcengineLayerResult extends Omit<VolcengineImageResponse, 'data'> {
+export interface VolcengineLayerResult extends Omit<VolcengineImageResponse, 'data' | 'usage'> {
+  usage?: Record<string, unknown> & { cost?: ImageUsage['cost'] }
   base: VolcengineLayer
   layers: VolcengineLayer[]
 }
@@ -52,7 +55,7 @@ export function createVolcengineLayerClient(config: VolcengineImagesClientOption
   return {
     async decomposeImage(input, signal) {
       validateLayerInput(input.image, input.maxImages)
-      const { data, ...metadata } = await client.generate({
+      const response = await client.generate({
         model: config.model,
         prompt: input.prompt,
         image: input.image,
@@ -65,7 +68,17 @@ export function createVolcengineLayerClient(config: VolcengineImagesClientOption
           ? undefined
           : { max_images: input.maxImages, text_recognition: input.textRecognition },
       }, signal)
+      const { data, ...metadata } = response
       const [base, ...layers] = sortedLayers(data)
+      const cost = volcengineLayerCost(config.endpoint, config.model, response)
+      if (cost) {
+        return {
+          ...metadata,
+          base,
+          layers,
+          usage: { ...metadata.usage, cost },
+        }
+      }
       return { ...metadata, base, layers }
     },
   }

@@ -22,6 +22,7 @@ interface FalQueueWaitOptions {
   signal?: AbortSignal
   pollIntervalMs?: number
   timeoutMs?: number
+  onResultHeaders?: (headers: Headers) => void
 }
 
 class QueueHttpError extends Error {
@@ -94,7 +95,7 @@ export function createFalQueueClient(options: FalQueueOptions, kind = 'Image'): 
     return url
   }
 
-  async function json(url: URL, signal: AbortSignal, body?: string): Promise<unknown> {
+  async function json(url: URL, signal: AbortSignal, body?: string, onHeaders?: (headers: Headers) => void): Promise<unknown> {
     signal.throwIfAborted()
     const headers = new Headers(options.headers)
     if (body !== undefined)
@@ -113,13 +114,14 @@ export function createFalQueueClient(options: FalQueueOptions, kind = 'Image'): 
       await response.body?.cancel()
       throw new QueueHttpError(response.status, kind)
     }
+    onHeaders?.(response.headers)
     return JSON.parse((await readResponseBytes(response, 1024 * 1024)).toString('utf8'))
   }
 
-  async function readEventually(url: URL, signal: AbortSignal, interval: number): Promise<unknown> {
+  async function readEventually(url: URL, signal: AbortSignal, interval: number, onHeaders?: (headers: Headers) => void): Promise<unknown> {
     while (true) {
       try {
-        return await json(url, signal)
+        return await json(url, signal, undefined, onHeaders)
       }
       catch (error) {
         if (!transient(error))
@@ -156,7 +158,7 @@ export function createFalQueueClient(options: FalQueueOptions, kind = 'Image'): 
     async getResult(ticket, signal) {
       return json(queueUrl(ticket.resultUrl), requestSignal(60_000, signal))
     },
-    async waitForResult(ticket, { signal, pollIntervalMs = 1000, timeoutMs = 180_000 } = {}) {
+    async waitForResult(ticket, { signal, pollIntervalMs = 1000, timeoutMs = 180_000, onResultHeaders } = {}) {
       if (!Number.isSafeInteger(pollIntervalMs) || pollIntervalMs <= 0)
         throw new RangeError('pollIntervalMs must be a positive integer')
       const statusUrl = queueUrl(ticket.statusUrl)
@@ -165,7 +167,7 @@ export function createFalQueueClient(options: FalQueueOptions, kind = 'Image'): 
       while (true) {
         const status = taskStatus(await readEventually(statusUrl, waitSignal, pollIntervalMs), kind)
         if (status === 'completed')
-          return readEventually(resultUrl, waitSignal, pollIntervalMs)
+          return readEventually(resultUrl, waitSignal, pollIntervalMs, onResultHeaders)
         if (status === 'failed' || status === 'cancelled')
           throw new Error(`${kind} queue task failed`)
         await sleep(pollIntervalMs, undefined, { signal: waitSignal })

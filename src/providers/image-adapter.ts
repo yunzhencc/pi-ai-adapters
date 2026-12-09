@@ -1,5 +1,6 @@
-import type { AssistantImages, CreateProviderOptions, ImageApi, ImageModel, ImagesOptions, Provider } from '@earendil-works/pi-ai'
+import type { CreateProviderOptions, ImageApi, ImageModel, ImagesOptions, Provider } from '@earendil-works/pi-ai'
 import type { ImageGenerationRequest } from '../api/image-input.js'
+import type { ImageGenerationResult } from '../api/image-usage.js'
 import { createProvider } from '@earendil-works/pi-ai'
 import { fromPiImagesContext } from '../api/image-input.js'
 
@@ -10,7 +11,7 @@ export interface GenerateImagesRequest extends ImageGenerationRequest {
 }
 
 export interface ImageGenerationClient {
-  generateImages: (request: GenerateImagesRequest, options?: ImagesOptions) => Promise<AssistantImages>
+  generateImages: (request: GenerateImagesRequest, options?: ImagesOptions) => Promise<ImageGenerationResult>
 }
 
 export interface ImageClientCredentials {
@@ -22,7 +23,7 @@ type Generate = (
   model: ImageModel<ImageApi>,
   input: ImageGenerationRequest,
   options?: ImagesOptions,
-) => Promise<AssistantImages>
+) => Promise<ImageGenerationResult>
 
 interface ImageAdapter {
   provider: () => Provider

@@ -34,13 +34,13 @@ export interface ImageQueueClient {
   downloadImage: (url: string, signal?: AbortSignal) => Promise<ImageQueueImage>
 }
 
-export function createImageQueueClient(options: ImageQueueOptions): ImageQueueClient {
+export function createImageQueueClient(options: ImageQueueOptions, onResultHeaders?: (headers: Headers) => void): ImageQueueClient {
   const queue = createFalQueueClient(options)
   const transport = options.fetch ?? globalThis.fetch
   const media = new Set(options.mediaOrigins?.map(value => httpUrl(value).origin) ?? [httpUrl(options.baseUrl).origin])
   return {
     submit: queue.submit,
-    result: queue.waitForResult,
+    result: (ticket, wait) => queue.waitForResult(ticket, { ...wait, onResultHeaders }),
     async downloadImage(value, signal) {
       const url = httpUrl(value)
       if (!media.has(url.origin) && !options.allowMediaUrl?.(url))

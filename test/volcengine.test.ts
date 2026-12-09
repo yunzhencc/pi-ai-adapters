@@ -78,6 +78,34 @@ describe('volcengine layer decomposition', () => {
     })
   })
 
+  it.each([
+    ['doubao-seedream-5-5-261028', '3840x2160', 0.93],
+    ['doubao-seedream-5-0-pro-260628', '2048x2048', 0.75],
+    ['doubao-seedream-5-0-flash-260915', '2048x2048', 0.36],
+    ['doubao-seedream-5-5-261028', '4000x2200', undefined],
+    ['doubao-seedream-5-5-261028', undefined, undefined],
+    ['custom-model', '2048x2048', undefined],
+  ])('prices %s by actual layer sizes with final size %s', async (model, size, total) => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({
+      data: [
+        { ...base, size: '2610x1000' },
+        { ...layer, size: '2048x2048' },
+        { ...layer, z_index: 2, size },
+      ],
+      usage: { generated_images: 3 },
+    }))
+    const client = createVolcengineLayerClient({ model, apiKey: 'test', fetch })
+    const result = await client.decomposeImage({ image: reference, size: '1K' })
+    expect(result.usage?.generated_images).toBe(3)
+    if (total === undefined) {
+      expect(result.usage?.cost).toBeUndefined()
+    }
+    else {
+      expect(result.usage?.cost?.currency).toBe('CNY')
+      expect(result.usage?.cost?.total).toBeCloseTo(total, 8)
+    }
+  })
+
   it('rejects invalid input before an outbound request', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>()
     const client = createVolcengineLayerClient({ apiKey: 'test', fetch })
@@ -96,17 +124,48 @@ describe('volcengine layer decomposition', () => {
   })
 })
 
-it('registers ordinary Volcengine generation through the Pi AI entry point', async () => {
+it.each([
+  [
+    'ark',
+    'volcengine',
+    'doubao-seedream-5-5-261028',
+    undefined,
+  ],
+  [
+    'ark',
+    'volcengine',
+    'doubao-seedream-5-0-flash-260915',
+    0.12,
+  ],
+  [
+    'ark',
+    'volcengine',
+    'doubao-seedream-5-0-pro-260628',
+    0.32,
+  ],
+  [
+    'modelink',
+    'modelink-volcengine',
+    'bytedance/doubao-seedream-5.5',
+    2 * 0.007246 + 0.018841,
+  ],
+] as const)('registers %s generation and calculates supported pricing for %s / %s', async (target, provider, id, total) => {
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({
     data: [
-      { b64_json: 'AA==', output_format: 'png' },
+      { b64_json: 'AA==', output_format: 'png', size: '1024x1024' },
     ],
+    usage: {
+      generated_images: 1,
+      input_images: 2,
+      output_tokens: 4096,
+      total_tokens: 4096,
+    },
   }, {
     headers: { 'x-tt-logid': 'ark-123' },
   }))
   const models = createModels()
-  models.setProvider(createVolcengineImageProvider())
-  const model = models.getModelOfType('image', 'volcengine', 'doubao-seedream-5-5-261028')!
+  models.setProvider(createVolcengineImageProvider({ target }))
+  const model = models.getModelOfType('image', provider, id)!
   const result = await models.generateImages(model, {
     input: [
       { type: 'text', text: '红色圆形' },
@@ -124,8 +183,18 @@ it('registers ordinary Volcengine generation through the Pi AI entry point', asy
       { type: 'image', mimeType: 'image/png', data: 'AA==' },
     ],
   })
+  if (total === undefined) {
+    expect(result.usage).toBeUndefined()
+  }
+  else {
+    expect(result.usage?.cost.total).toBeCloseTo(total, 8)
+    if (target === 'ark')
+      expect(result.usage?.cost).toHaveProperty('currency', 'CNY')
+    else
+      expect(result.usage?.cost).not.toHaveProperty('currency')
+  }
   expect(JSON.parse(fetch.mock.calls[0][1]?.body as string)).toEqual({
-    model: 'doubao-seedream-5-5-261028',
+    model: id,
     prompt: '红色圆形',
     size: '1K',
     output_format: 'png',

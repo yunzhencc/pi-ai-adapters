@@ -13,19 +13,25 @@ describe('fal.ai image provider', () => {
     const fetch = vi.fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(Response.json({ request_id: 'flux-job-1', status_url: `${job}/status`, response_url: job }, { status: 202 }))
       .mockResolvedValueOnce(Response.json({ status: 'IN_QUEUE' }))
-      .mockResolvedValueOnce(Response.json({ status: 'COMPLETED' }))
+      .mockResolvedValueOnce(Response.json({ status: 'COMPLETED' }, {
+        headers: { 'x-fal-billable-units': '99' },
+      }))
       .mockResolvedValueOnce(Response.json({
         images: [
           { url: cdn },
         ],
-      }))
+      }, edit
+        ? {
+            headers: { 'x-fal-billable-units': '2' },
+          }
+        : undefined))
       .mockResolvedValueOnce(new Response(Buffer.from(png, 'base64'), {
         headers: { 'content-type': 'image/png' },
       }))
     const models = createModels()
     models.setProvider(createFalImageProvider({ pollIntervalMs: 1 }))
     const model = models.getModelOfType('image', 'fal-queue', modelId)!
-    expect(await models.generateImages(model, {
+    const result = await models.generateImages(model, {
       input: [
         { type: 'text', text: 'A red circle' },
         ...(edit
@@ -39,13 +45,18 @@ describe('fal.ai image provider', () => {
       fetch,
       size: '1K',
       aspectRatio: '16:9',
-    })).toMatchObject({
+    })
+    expect(result).toMatchObject({
       stopReason: 'stop',
       responseId: 'flux-job-1',
       output: [
         { type: 'image', mimeType: 'image/png', data: png },
       ],
     })
+    if (edit)
+      expect(result.usage?.cost).toMatchObject({ total: 0.024, totalFromProvider: false })
+    else
+      expect(result.usage).toBeUndefined()
     expect(fetch.mock.calls.map(([url, request]) => [
       String(url),
       new Headers(request?.headers).get('authorization'),

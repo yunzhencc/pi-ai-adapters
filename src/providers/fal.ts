@@ -4,6 +4,7 @@ import type { ImageQueueWaitOptions } from '../api/fal-queue-images.js'
 import type { ImageClientCredentials, ImageGenerationClient } from './image-adapter.js'
 import { envApiKeyAuth } from '@earendil-works/pi-ai'
 import { queuedImages } from '../api/fal-queue-image-generation.js'
+import { imageUsage } from '../api/image-usage.js'
 import { FAL_QUEUE_IMAGE_MODELS } from './fal-ai.models.js'
 import { imageAdapter } from './image-adapter.js'
 
@@ -80,6 +81,13 @@ function falAdapter(config: FalImageProviderOptions): ReturnType<typeof imageAda
       ? falMediaUrl
       : undefined,
     payload: falPayload,
+    usage: (_, model, headers) => {
+      const units = headers?.get('x-fal-billable-units')
+      if (model.id === 'fal-ai/flux-2' && /^https:\/\/queue\.fal\.run\/?$/.test(model.baseUrl)
+        && units && /^\d+(?:\.\d+)?$/.test(units) && Number.isFinite(Number(units))) {
+        return imageUsage(0, Number(units) * 0.012)
+      }
+    },
   }))
 }
 

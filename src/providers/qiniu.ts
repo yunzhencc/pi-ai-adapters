@@ -4,6 +4,7 @@ import type { ImageQueueWaitOptions } from '../api/fal-queue-images.js'
 import type { ImageClientCredentials, ImageGenerationClient } from './image-adapter.js'
 import { envApiKeyAuth } from '@earendil-works/pi-ai'
 import { queuedImages } from '../api/fal-queue-image-generation.js'
+import { qiniuImageUsage } from '../api/qiniu-image-usage.js'
 import { queueEndpoint } from '../api/qiniu-queue.js'
 import { imageAdapter } from './image-adapter.js'
 import { QINIU_QUEUE_IMAGE_MODELS } from './qiniu.models.js'
@@ -91,6 +92,7 @@ function qiniuAdapter(config: QiniuImageProviderOptions): ReturnType<typeof imag
   }, api, queuedImages({
     ...config,
     authorization: 'Bearer',
+    usage: (response, model) => qiniuImageUsage(response, model.id, model.baseUrl),
     mediaOrigins: config.mediaOrigins ?? [
       endpoint.origin,
       'https://aitoken-image.qnaigc.com',
