@@ -1,4 +1,15 @@
+import type { ModelCostRates } from '@earendil-works/pi-ai'
 import { imageModelsByApi } from '../define.ts'
+
+// Fixed USD estimate using the 6.9 CNY/USD ratio reflected in Modelink's public prices.
+function usdPerMillion(input: number, output: number, cacheRead: number, cacheWrite: number): ModelCostRates {
+  return {
+    input: input / 6.9,
+    output: output / 6.9,
+    cacheRead: cacheRead / 6.9,
+    cacheWrite: cacheWrite / 6.9,
+  }
+}
 
 export default {
   ...imageModelsByApi('qiniu-queue', 'qiniu-image-queue', 'https://api.qnaigc.com/queue', {
@@ -18,6 +29,7 @@ export default {
       baseUrl: 'https://api.qnaigc.com/v1',
       reasoning: true,
       input: ['text'],
+      cost: usdPerMillion(9, 27, 0.3, 0),
     },
     'chat:deepseek/deepseek-v4.1-flash-1017': {
       type: 'chat',
@@ -28,6 +40,82 @@ export default {
       baseUrl: 'https://api.qnaigc.com/v1',
       reasoning: true,
       input: ['text'],
+      cost: usdPerMillion(2, 8, 0.04, 0),
+    },
+    'chat:qwen/qwen3.7-flash': {
+      type: 'chat',
+      id: 'qwen/qwen3.7-flash',
+      name: 'Qwen3.7 Flash',
+      api: 'openai-completions',
+      provider: 'qiniu',
+      baseUrl: 'https://api.qnaigc.com/v1',
+      reasoning: true,
+      input: ['text'],
+      cost: {
+        ...usdPerMillion(0.2, 0.8, 0.04, 0.25),
+        tiers: [
+          {
+            inputTokensAbove: 32_000,
+            ...usdPerMillion(0.6, 2.4, 0.12, 0.75),
+          },
+          {
+            inputTokensAbove: 256_000,
+            ...usdPerMillion(1.2, 4.8, 0.24, 1.5),
+          },
+        ],
+      },
+    },
+    'chat:qwen/qwen3.7-plus': {
+      type: 'chat',
+      id: 'qwen/qwen3.7-plus',
+      name: 'Qwen3.7 Plus',
+      api: 'openai-completions',
+      provider: 'qiniu',
+      baseUrl: 'https://api.qnaigc.com/v1',
+      reasoning: true,
+      input: ['text'],
+      cost: {
+        ...usdPerMillion(2, 8, 0.4, 2.5),
+        tiers: [
+          {
+            inputTokensAbove: 256_000,
+            ...usdPerMillion(6, 24, 1.2, 7.5),
+          },
+        ],
+      },
+    },
+    'chat:qwen/qwen3.7-max': {
+      type: 'chat',
+      id: 'qwen/qwen3.7-max',
+      name: 'Qwen3.7 Max',
+      api: 'openai-completions',
+      provider: 'qiniu',
+      baseUrl: 'https://api.qnaigc.com/v1',
+      reasoning: true,
+      input: ['text'],
+      cost: usdPerMillion(12, 36, 2.4, 15),
+    },
+    'chat:qwen/qwen3.8-flash-next': {
+      type: 'chat',
+      id: 'qwen/qwen3.8-flash-next',
+      name: 'Qwen3.8 Flash Next',
+      api: 'openai-completions',
+      provider: 'qiniu',
+      baseUrl: 'https://api.qnaigc.com/v1',
+      reasoning: true,
+      input: ['text'],
+      cost: usdPerMillion(1, 3, 0.1, 1.25),
+    },
+    'chat:qwen/qwen3.8-max': {
+      type: 'chat',
+      id: 'qwen/qwen3.8-max',
+      name: 'Qwen3.8 Max',
+      api: 'openai-completions',
+      provider: 'qiniu',
+      baseUrl: 'https://api.qnaigc.com/v1',
+      reasoning: true,
+      input: ['text'],
+      cost: usdPerMillion(12, 36, 1.5, 15),
     },
   },
   'openai-responses': {
@@ -40,6 +128,21 @@ export default {
       baseUrl: 'https://api.qnaigc.com/bypass/openai/v1',
       reasoning: true,
       input: ['text'],
+      cost: {
+        input: 8,
+        output: 40,
+        cacheRead: 0.4,
+        cacheWrite: 10,
+        tiers: [
+          {
+            inputTokensAbove: 272_000,
+            input: 16,
+            output: 60,
+            cacheRead: 0.8,
+            cacheWrite: 20,
+          },
+        ],
+      },
     },
     'chat:openai/gpt-6.2-sol': {
       type: 'chat',
@@ -50,6 +153,21 @@ export default {
       baseUrl: 'https://api.qnaigc.com/bypass/openai/v1',
       reasoning: true,
       input: ['text'],
+      cost: {
+        input: 2,
+        output: 10,
+        cacheRead: 0.1,
+        cacheWrite: 2.5,
+        tiers: [
+          {
+            inputTokensAbove: 272_000,
+            input: 4,
+            output: 15,
+            cacheRead: 0.2,
+            cacheWrite: 5,
+          },
+        ],
+      },
     },
     'chat:openai/gpt-6.1-sol': {
       type: 'chat',
@@ -60,6 +178,21 @@ export default {
       baseUrl: 'https://api.qnaigc.com/bypass/openai/v1',
       reasoning: true,
       input: ['text'],
+      cost: {
+        input: 2,
+        output: 10,
+        cacheRead: 0.1,
+        cacheWrite: 2.5,
+        tiers: [
+          {
+            inputTokensAbove: 272_000,
+            input: 4,
+            output: 15,
+            cacheRead: 0.2,
+            cacheWrite: 5,
+          },
+        ],
+      },
     },
     'chat:openai/gpt-6.1-terra': {
       type: 'chat',
@@ -70,6 +203,21 @@ export default {
       baseUrl: 'https://api.qnaigc.com/bypass/openai/v1',
       reasoning: true,
       input: ['text'],
+      cost: {
+        input: 1,
+        output: 5,
+        cacheRead: 0.05,
+        cacheWrite: 1.25,
+        tiers: [
+          {
+            inputTokensAbove: 272_000,
+            input: 2,
+            output: 7.5,
+            cacheRead: 0.1,
+            cacheWrite: 2.5,
+          },
+        ],
+      },
     },
     'chat:openai/gpt-6-astra': {
       type: 'chat',
@@ -80,6 +228,21 @@ export default {
       baseUrl: 'https://api.qnaigc.com/bypass/openai/v1',
       reasoning: true,
       input: ['text'],
+      cost: {
+        input: 10,
+        output: 50,
+        cacheRead: 1,
+        cacheWrite: 12.5,
+        tiers: [
+          {
+            inputTokensAbove: 272_000,
+            input: 20,
+            output: 75,
+            cacheRead: 2,
+            cacheWrite: 25,
+          },
+        ],
+      },
     },
     'chat:openai/gpt-6-luna': {
       type: 'chat',
@@ -90,6 +253,21 @@ export default {
       baseUrl: 'https://api.qnaigc.com/bypass/openai/v1',
       reasoning: true,
       input: ['text'],
+      cost: {
+        input: 0.1,
+        output: 0.5,
+        cacheRead: 0.01,
+        cacheWrite: 0.125,
+        tiers: [
+          {
+            inputTokensAbove: 272_000,
+            input: 0.2,
+            output: 0.75,
+            cacheRead: 0.02,
+            cacheWrite: 0.25,
+          },
+        ],
+      },
     },
     'chat:openai/gpt-6-sol': {
       type: 'chat',
@@ -100,6 +278,21 @@ export default {
       baseUrl: 'https://api.qnaigc.com/bypass/openai/v1',
       reasoning: true,
       input: ['text'],
+      cost: {
+        input: 2,
+        output: 10,
+        cacheRead: 0.2,
+        cacheWrite: 2.5,
+        tiers: [
+          {
+            inputTokensAbove: 272_000,
+            input: 4,
+            output: 15,
+            cacheRead: 0.4,
+            cacheWrite: 5,
+          },
+        ],
+      },
     },
   },
 }
