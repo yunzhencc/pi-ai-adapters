@@ -11,6 +11,10 @@ import { createVolcengineImagesClient } from '../api/volcengine-images.js'
 import { MODELINK_VOLCENGINE_IMAGE_MODELS, VOLCENGINE_IMAGE_MODELS } from '../models.generated.js'
 import { imageAdapter } from './image-adapter.js'
 
+export { createVolcengineVideoClient } from './volcengine-video.js'
+export type { VolcengineVideoClientOptions, VolcengineVideoInput, VolcengineVideoReference } from './volcengine-video.js'
+export { VOLCENGINE_VIDEO_MODELS } from './volcengine.models.js'
+
 const api = 'image-volcengine'
 const targets = {
   ark: {
@@ -153,6 +157,7 @@ function volcengineAdapter(config: VolcengineProviderOptions): ReturnType<typeof
           }, model)
           : undefined,
       })
+      const seedream4 = model.id.startsWith('doubao-seedream-4-0-')
       const payload = {
         model: model.id,
         prompt: input.prompt,
@@ -160,7 +165,7 @@ function volcengineAdapter(config: VolcengineProviderOptions): ReturnType<typeof
           ? references
           : references[0],
         size: options?.size,
-        output_format: 'png',
+        output_format: seedream4 ? undefined : 'png',
         response_format: 'b64_json',
       } as const
       const replacement = await options?.onPayload?.(payload, model)
@@ -171,7 +176,7 @@ function volcengineAdapter(config: VolcengineProviderOptions): ReturnType<typeof
           throw new Error('Volcengine did not return Base64 image data')
         return {
           type: 'image',
-          mimeType: image.output_format === 'jpeg'
+          mimeType: image.output_format === 'jpeg' || (seedream4 && image.output_format === undefined && image.b64_json.startsWith('/9j/'))
             ? 'image/jpeg'
             : 'image/png',
           data: image.b64_json,

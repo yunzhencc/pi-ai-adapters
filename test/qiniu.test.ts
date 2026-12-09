@@ -9,6 +9,87 @@ const modelId = 'google/nano-banana-2.1'
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII='
 
 describe('qiniu image provider', () => {
+  it.each([
+    ['openai/gpt-image-2', '', ''],
+    ['openai/gpt-image-2.5', '-flare', '/flare'],
+    ['openai/gpt-image-2.5', '-sunburst', '/sunburst'],
+    ['openai/gpt-image-2.6', '-flare', '/flare'],
+    ['openai/gpt-image-2.6', '-sunburst', '/sunburst'],
+    ['fal-ai/gemini-3.1-flash-image-preview', '', ''],
+    ['google/nano-banana-2-lite', '', ''],
+  ])('routes %s%s generation and editing through the queue', async (family, suffix, variant) => {
+    const models = createModels()
+    models.setProvider(createQiniuImageProvider())
+    const lite = family === 'google/nano-banana-2-lite'
+    const dimensions = family.startsWith('openai/')
+      ? {
+          image_size: { width: 2048, height: 1152 },
+        }
+      : {
+          aspect_ratio: '16:9',
+          ...(lite
+            ? {}
+            : { resolution: '2K' }),
+        }
+    const model = models.getModelOfType('image', 'qiniu-queue', family + suffix)!
+    const mediaUrl = 'https://aitoken-image.qnaigc.com/output.png'
+    for (const edit of [false, true]) {
+      const fetch = vi.fn<typeof globalThis.fetch>()
+        .mockResolvedValueOnce(Response.json({ request_id: 'id' }))
+        .mockResolvedValueOnce(Response.json({ status: 'COMPLETED' }))
+        .mockResolvedValueOnce(Response.json({
+          images: [
+            { url: mediaUrl },
+          ],
+        }))
+        .mockResolvedValueOnce(new Response(Buffer.from(png, 'base64'), {
+          headers: { 'content-type': 'image/png' },
+        }))
+      const result = await models.generateImages(model, {
+        input: [
+          { type: 'text', text: 'A red circle' },
+          ...(edit
+            ? [
+                { type: 'image' as const, mimeType: 'image/png', data: png },
+              ]
+            : []),
+        ],
+      }, {
+        apiKey: 'test-key',
+        size: lite ? '1K' : '2K',
+        aspectRatio: '16:9',
+        fetch,
+      })
+      const operation = edit
+        ? '/edit'
+        : variant ? '/text-to-image' : ''
+      const base = 'https://api.qnaigc.com/queue'
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+        `${base}/${family}${variant}${operation}`,
+        `${base}/${family}/requests/id/status`,
+        `${base}/${family}/requests/id`,
+        mediaUrl,
+      ])
+      expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({
+        prompt: 'A red circle',
+        num_images: 1,
+        ...dimensions,
+        ...(edit
+          ? {
+              image_urls: [`data:image/png;base64,${png}`],
+            }
+          : {}),
+      })
+      expect(result).toMatchObject({
+        stopReason: 'stop',
+        responseId: 'id',
+        output: [
+          { data: png },
+        ],
+      })
+    }
+  })
+
   it.each([false, true])('registers with Pi AI and completes a job with reference images = %s', async (edit) => {
     const requests: Array<{ method?: string, url?: string, auth?: string, body: string }> = []
     const server = createServer(async (req, res) => {

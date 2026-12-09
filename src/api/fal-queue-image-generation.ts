@@ -21,7 +21,8 @@ function imageUrls(value: unknown): string[] {
 
 type QueueImagesConfig = Omit<ImageQueueWaitOptions, 'signal'> & Pick<ImageQueueOptions, 'mediaOrigins' | 'allowMediaUrl'> & {
   authorization: 'Bearer' | 'Key'
-  payload: (input: QueueImageInput, options?: ImagesOptions) => Record<string, unknown>
+  payload: (input: QueueImageInput, options: ImagesOptions | undefined, model: ImageModel<ImageApi>) => Record<string, unknown>
+  routes?: (modelId: string, edit: boolean) => { route: string, requestRoute: string } | undefined
 }
 
 export function queuedImages(config: QueueImagesConfig): (
@@ -43,7 +44,7 @@ export function queuedImages(config: QueueImagesConfig): (
         prompt: request.prompt,
         references: imageReferences(request),
       }
-      const payload = config.payload(input, options)
+      const payload = config.payload(input, options, model)
       if (!options?.apiKey?.trim())
         throw new Error('Image queue API key is required')
       const headers = new Headers()
@@ -66,11 +67,15 @@ export function queuedImages(config: QueueImagesConfig): (
           }, model)
           : undefined,
       })
-      const route = input.references.length
-        ? `${model.id}/edit`
-        : model.id
-      const ticket = await queue.submit(route, await options.onPayload?.(payload, model) ?? payload, {
+      const edit = input.references.length > 0
+      const { route, requestRoute } = config.routes?.(model.id, edit) ?? {
+        route: edit
+          ? `${model.id}/edit`
+          : model.id,
         requestRoute: model.id,
+      }
+      const ticket = await queue.submit(route, await options.onPayload?.(payload, model) ?? payload, {
+        requestRoute,
         signal: options.signal,
       })
       result.responseId = ticket.requestId

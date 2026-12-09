@@ -15,6 +15,13 @@ export default {
   ...imageModelsByApi('qiniu-queue', 'qiniu-image-queue', 'https://api.qnaigc.com/queue', {
     'google/nano-banana-2.1': 'Nano Banana 2.1',
     'fal-ai/gemini-3-pro-image-preview': 'Nano Banana Pro',
+    'fal-ai/gemini-3.1-flash-image-preview': 'Gemini 3.1 Flash Image',
+    'google/nano-banana-2-lite': 'Gemini 3.1 Flash Lite Image',
+    'openai/gpt-image-2': 'GPT-Image-2',
+    'openai/gpt-image-2.5-flare': 'GPT-Image-2.5-Flare',
+    'openai/gpt-image-2.5-sunburst': 'GPT-Image-2.5-Sunburst',
+    'openai/gpt-image-2.6-flare': 'GPT-Image-2.6-Flare',
+    'openai/gpt-image-2.6-sunburst': 'GPT-Image-2.6-Sunburst',
   }),
   ...imageModelsByApi('modelink-volcengine', 'image-volcengine', 'https://api.qnaigc.com/volcengine/v3/images/generations', {
     'bytedance/doubao-seedream-5.5': 'Seedream 5.5',

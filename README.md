@@ -161,3 +161,38 @@ const { url } = await client.waitForResult(ticket, { timeoutMs: 300_000 })
 ```
 
 [Modelink 视频 API](https://docs.modelink.ai/openapi/video)
+
+### Modelink 可灵 2.6
+
+使用 `createQiniuVideoClient({ apiKey, model: 'kling-v2-6' })` 选择可灵 2.6。
+
+| 模式 | `type` | 输入 |
+| --- | --- | --- |
+| Pro 文生视频 | `text` | `prompt`，可选 `generateAudio` |
+| Pro 图生视频 | `image` | `prompt`、`imageUrl`，可选 `tailImageUrl`、`generateAudio` |
+| 动作控制 | `motion-control` | `imageUrl`、`videoUrl`、`characterOrientation`（`image` 或 `video`）。`mode` 可选 `standard` 或 `pro`，默认 `pro` |
+
+### Modelink Wan 3.0 / Wan 3.0 Prime
+
+调用 `createQiniuVideoClient({ apiKey, model })` 时，`model` 选 `alibaba/wan-3.0` 或 `alibaba/wan-3.0-prime`。任务提交后，可用同一模型配置下的客户端轮询并读取视频 URL。
+
+| 模式 | `type` | 必填输入 |
+| --- | --- | --- |
+| 文生视频 | `text` | `prompt` |
+| 首帧 | `image` | `imageUrl` |
+| 首尾帧 | `start-end` | `imageUrl`、`tailImageUrl` |
+| 多模态参考 | `reference` | `media`，至少一个 `{ type, url }` |
+
+参考素材类型为 `reference_image`、`reference_video`、`reference_audio`、`file` 或 `link`。素材使用供应商可读取的公网 HTTP(S) URL，图片也可使用 Base64 data URL。
+
+[Modelink Wan 队列 API](https://docs.modelink.ai/api/video-fal-wan-30)
+
+### 火山方舟 Seedance
+
+通过 `pi-ai-adapters/volcengine` 的 `createVolcengineVideoClient({ apiKey })` 提交方舟异步视频任务。支持 Seedance 2.5、2.5 Flash、2.0、2.0 Fast 和 2.0 Mini，默认使用 Seedance 2.5。模型 ID 可在包根入口的 `VOLCENGINE_VIDEO_MODELS` 中查阅。配置或请求中的 `model` 也接受方舟推理接入点 ID。
+
+文生视频用 `type: 'text'` 和 `prompt`。首帧用 `type: 'image'` 和 `imageUrl`，首尾帧再加 `tailImageUrl`。多模态参考用 `type: 'reference'` 和 `media: [{ type, url }]`，素材类型为 `image`、`video` 或 `audio`。Seedance 2.0 系列的音频参考需要同时提供图片或视频。
+
+`submit()` 返回可序列化的任务凭证。之后可用相同方舟端点的客户端调用 `waitForResult(ticket)` 等待视频 URL。
+
+[火山方舟 Seedance 视频教程](https://docs.volcengine.com/docs/ark/video-generation-tutorial?lang=zh)
