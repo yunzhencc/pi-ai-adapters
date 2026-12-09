@@ -16,6 +16,8 @@ interface FalQueueTicket {
   resultUrl: string
 }
 
+export type { FalQueueTicket as FalVideoQueueTicket }
+
 interface FalQueueWaitOptions {
   signal?: AbortSignal
   pollIntervalMs?: number

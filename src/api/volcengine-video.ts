@@ -1,10 +1,10 @@
-import type { VideoQueueClient, VideoQueueResult, VideoQueueStatus, VideoQueueTicket } from '../api/video-queue.js'
-import type { ImageClientCredentials } from './image-adapter.js'
+import type { ImageClientCredentials } from '../providers/image-adapter.js'
+import type { VideoQueueClient, VideoQueueResult, VideoQueueStatus, VideoQueueTicket } from './video-queue.js'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isRecord } from '@earendil-works/pi-ai/api/json-request'
-import { httpUrl } from '../api/fal-queue.js'
-import { readResponseBytes, requestSignal } from '../api/http.js'
-import { VOLCENGINE_VIDEO_MODELS } from './volcengine.models.js'
+import { VOLCENGINE_VIDEO_MODELS } from '../providers/volcengine.models.js'
+import { httpUrl } from './fal-queue.js'
+import { readResponseBytes, requestSignal } from './http.js'
 
 export interface VolcengineVideoClientOptions extends ImageClientCredentials {
   endpoint?: string

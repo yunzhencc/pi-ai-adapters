@@ -39,6 +39,9 @@
     "ci": "pnpm run lint && pnpm run typecheck && pnpm run knip && pnpm run test",
     "prepack": "pnpm run build"
   },
+  "knip": {
+    "entry": ["src/models.generated.ts"]
+  },
   "peerDependencies": {
     "@earendil-works/pi-ai": "~1.8.0"
   },

@@ -1,12 +1,10 @@
 import type { ImagesOptions, Provider } from '@earendil-works/pi-ai'
 import type { QueueImageInput } from '../api/fal-queue-image-generation.js'
 import type { ImageQueueWaitOptions } from '../api/fal-queue-images.js'
-import type { VideoQueueClient, VideoQueueTicket } from '../api/video-queue.js'
 import type { ImageClientCredentials, ImageGenerationClient } from './image-adapter.js'
 import { envApiKeyAuth } from '@earendil-works/pi-ai'
 import { queuedImages } from '../api/fal-queue-image-generation.js'
-import { createFalQueueClient, readFalVideoResult } from '../api/fal-queue.js'
-import { FAL_QUEUE_IMAGE_MODELS } from '../models.generated.js'
+import { FAL_QUEUE_IMAGE_MODELS } from './fal-ai.models.js'
 import { imageAdapter } from './image-adapter.js'
 
 export interface FalImageProviderOptions extends Omit<ImageQueueWaitOptions, 'signal'> {
@@ -93,40 +91,6 @@ export function createFalImageClient(config: FalImageProviderOptions & ImageClie
   return falAdapter(config).client(config)
 }
 
-export interface FalWanTextToVideoInput {
-  prompt: string
-  resolution?: '480p' | '580p' | '720p'
-  aspectRatio?: '16:9' | '9:16'
-}
-
-export interface FalVideoQueueTicket extends VideoQueueTicket {
-  statusUrl: string
-  resultUrl: string
-}
-
-export interface FalVideoClientOptions {
-  apiKey: string
-  fetch?: typeof globalThis.fetch
-  baseUrl?: string
-}
-
-export function createFalVideoClient(config: FalVideoClientOptions): VideoQueueClient<FalWanTextToVideoInput, FalVideoQueueTicket> {
-  const apiKey = config.apiKey.trim()
-  if (!apiKey)
-    throw new Error('fal.ai API key is required')
-  const queue = createFalQueueClient({
-    baseUrl: config.baseUrl ?? 'https://queue.fal.run',
-    fetch: config.fetch,
-    headers: { authorization: `Key ${apiKey}` },
-  }, 'Video')
-  return {
-    submit: ({ prompt, resolution, aspectRatio }, options) => queue.submit('fal-ai/wan-t2v', {
-      prompt,
-      resolution,
-      aspect_ratio: aspectRatio,
-    }, options),
-    getStatus: queue.getStatus,
-    getResult: async (ticket, signal) => readFalVideoResult(await queue.getResult(ticket, signal), 'fal.ai'),
-    waitForResult: async (ticket, options) => readFalVideoResult(await queue.waitForResult(ticket, options), 'fal.ai'),
-  }
-}
+export type { FalVideoQueueTicket } from '../api/fal-queue.js'
+export type { FalVideoClientOptions, FalWanTextToVideoInput } from '../api/fal-video.js'
+export { createFalVideoClient } from '../api/fal-video.js'
