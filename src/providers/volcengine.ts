@@ -1,29 +1,26 @@
-import type { AssistantImages, ImageModel, Provider } from '@earendil-works/pi-ai'
+import type { AssistantImages, Provider } from '@earendil-works/pi-ai'
 import type {
   VolcengineImage,
   VolcengineImageResponse,
   VolcengineImagesClientOptions,
-} from '../api/image-volcengine.js'
+} from '../api/volcengine-images.js'
 import type { ImageClientCredentials, ImageGenerationClient } from './image-adapter.js'
 import { envApiKeyAuth } from '@earendil-works/pi-ai'
 import { imageReferences } from '../api/image-input.js'
-import { createVolcengineImagesClient } from '../api/image-volcengine.js'
+import { createVolcengineImagesClient } from '../api/volcengine-images.js'
+import { MODELINK_VOLCENGINE_IMAGE_MODELS, VOLCENGINE_IMAGE_MODELS } from '../models.generated.js'
 import { imageAdapter } from './image-adapter.js'
 
 const api = 'image-volcengine'
 const targets = {
   ark: {
-    id: 'volcengine',
     name: 'Volcengine Ark',
-    endpoint: 'https://ark.cn-beijing.volces.com/api/v3/images/generations',
-    model: 'doubao-seedream-5-5-261028',
+    models: VOLCENGINE_IMAGE_MODELS,
     env: ['ARK_API_KEY', 'VOLCENGINE_API_KEY'],
   },
   modelink: {
-    id: 'modelink-volcengine',
     name: 'Qiniu Modelink',
-    endpoint: 'https://api.qnaigc.com/volcengine/v3/images/generations',
-    model: 'bytedance/doubao-seedream-5.5',
+    models: MODELINK_VOLCENGINE_IMAGE_MODELS,
     env: ['MODELINK_API_KEY', 'QINIU_API_KEY'],
   },
 }
@@ -85,12 +82,12 @@ function sortedLayers(data: VolcengineImage[]): VolcengineLayer[] {
 
 export function createVolcengineLayerClient(config: VolcengineLayerClientOptions): VolcengineLayerClient {
   const target = targets[config.target ?? 'ark']
-  const client = createVolcengineImagesClient({ ...config, endpoint: config.endpoint ?? target.endpoint })
+  const client = createVolcengineImagesClient({ ...config, endpoint: config.endpoint ?? target.models[0].baseUrl })
   return {
     async decomposeImage(input, signal) {
       validateLayerInput(input.image, input.maxImages)
       const { data, ...metadata } = await client.generate({
-        model: config.model ?? target.model,
+        model: config.model ?? target.models[0].id,
         prompt: input.prompt,
         image: input.image,
         size: input.size,
@@ -110,31 +107,20 @@ export function createVolcengineLayerClient(config: VolcengineLayerClientOptions
 
 function volcengineAdapter(config: VolcengineProviderOptions): ReturnType<typeof imageAdapter> {
   const target = targets[config.target ?? 'ark']
-  const endpoint = config.endpoint ?? target.endpoint
-  const model: ImageModel<typeof api> = {
-    type: 'image',
-    id: config.model ?? target.model,
-    name: 'Seedream 5.5',
-    provider: target.id,
-    api,
-    baseUrl: endpoint,
-    input: ['text', 'image'],
-    output: ['image'],
-    cost: {
-      input: 0,
-      output: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-    },
-  }
+  const endpoint = config.endpoint ?? target.models[0].baseUrl
+  const models = config.model === undefined
+    ? target.models.map(model => ({ ...model, baseUrl: endpoint }))
+    : [
+        { ...target.models[0], id: config.model, baseUrl: endpoint },
+      ]
   return imageAdapter({
-    id: target.id,
+    id: target.models[0].provider,
     name: target.name,
     baseUrl: endpoint,
     auth: {
       apiKey: envApiKeyAuth(`${target.name} API key`, target.env),
     },
-    models: [model],
+    models,
   }, api, async (model, input, options): Promise<AssistantImages> => {
     const result: AssistantImages = {
       api: model.api,

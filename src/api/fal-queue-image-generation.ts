@@ -1,8 +1,8 @@
 import type { AssistantImages, ImageApi, ImageModel, ImagesOptions } from '@earendil-works/pi-ai'
+import type { ImageQueueOptions, ImageQueueWaitOptions } from './fal-queue-images.js'
 import type { ImageGenerationRequest } from './image-input.js'
-import type { ImageQueueOptions, ImageQueueWaitOptions } from './image-queue.js'
+import { createImageQueueClient } from './fal-queue-images.js'
 import { imageReferences } from './image-input.js'
-import { createImageQueueClient } from './image-queue.js'
 
 export interface QueueImageInput {
   prompt: string

@@ -1,11 +1,12 @@
-import type { ImageModel, ImagesOptions, Provider } from '@earendil-works/pi-ai'
-import type { ImageQueueWaitOptions } from '../api/image-queue.js'
-import type { QueueImageInput } from '../api/queued-images.js'
+import type { ImagesOptions, Provider } from '@earendil-works/pi-ai'
+import type { QueueImageInput } from '../api/fal-queue-image-generation.js'
+import type { ImageQueueWaitOptions } from '../api/fal-queue-images.js'
 import type { VideoQueueClient, VideoQueueTicket } from '../api/video-queue.js'
 import type { ImageClientCredentials, ImageGenerationClient } from './image-adapter.js'
 import { envApiKeyAuth } from '@earendil-works/pi-ai'
+import { queuedImages } from '../api/fal-queue-image-generation.js'
 import { createFalQueueClient, readFalVideoResult } from '../api/fal-queue.js'
-import { queuedImages } from '../api/queued-images.js'
+import { FAL_QUEUE_IMAGE_MODELS } from '../models.generated.js'
 import { imageAdapter } from './image-adapter.js'
 
 export interface FalImageProviderOptions extends Omit<ImageQueueWaitOptions, 'signal'> {
@@ -15,7 +16,6 @@ export interface FalImageProviderOptions extends Omit<ImageQueueWaitOptions, 'si
 }
 
 const api = 'fal-image-queue'
-const fluxModel = 'fal-ai/flux-2'
 
 function imageSize(options?: ImagesOptions): { width: number, height: number } | undefined {
   let { size, aspectRatio } = options ?? {}
@@ -64,24 +64,9 @@ function falMediaUrl(url: URL): boolean {
 }
 
 function falAdapter(config: FalImageProviderOptions): ReturnType<typeof imageAdapter> {
-  const id = config.id ?? 'fal-queue'
-  const baseUrl = config.baseUrl ?? 'https://queue.fal.run'
-  const model: ImageModel<typeof api> = {
-    type: 'image',
-    id: fluxModel,
-    name: 'FLUX.2',
-    api,
-    provider: id,
-    baseUrl,
-    input: ['text', 'image'],
-    output: ['image'],
-    cost: {
-      input: 0,
-      output: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-    },
-  }
+  const id = config.id ?? FAL_QUEUE_IMAGE_MODELS[0].provider
+  const baseUrl = config.baseUrl ?? FAL_QUEUE_IMAGE_MODELS[0].baseUrl
+  const models = FAL_QUEUE_IMAGE_MODELS.map(model => ({ ...model, provider: id, baseUrl }))
   return imageAdapter({
     id,
     name: 'fal.ai Image Queue',
@@ -89,7 +74,7 @@ function falAdapter(config: FalImageProviderOptions): ReturnType<typeof imageAda
     auth: {
       apiKey: envApiKeyAuth('fal.ai API key', ['FAL_KEY']),
     },
-    models: [model],
+    models,
   }, api, queuedImages({
     ...config,
     authorization: 'Key',

@@ -1,12 +1,13 @@
-import type { ImageModel, ImagesOptions, Provider } from '@earendil-works/pi-ai'
-import type { ImageQueueWaitOptions } from '../api/image-queue.js'
-import type { QueueImageInput } from '../api/queued-images.js'
+import type { ImagesOptions, Provider } from '@earendil-works/pi-ai'
+import type { QueueImageInput } from '../api/fal-queue-image-generation.js'
+import type { ImageQueueWaitOptions } from '../api/fal-queue-images.js'
 import type { VideoQueueClient } from '../api/video-queue.js'
 import type { FalVideoQueueTicket } from './fal.js'
 import type { ImageClientCredentials, ImageGenerationClient } from './image-adapter.js'
 import { envApiKeyAuth } from '@earendil-works/pi-ai'
+import { queuedImages } from '../api/fal-queue-image-generation.js'
 import { createFalQueueClient, readFalVideoResult } from '../api/fal-queue.js'
-import { queuedImages } from '../api/queued-images.js'
+import { QINIU_QUEUE_IMAGE_MODELS } from '../models.generated.js'
 import { imageAdapter } from './image-adapter.js'
 
 export interface QiniuImageProviderOptions extends Omit<ImageQueueWaitOptions, 'signal'> {
@@ -16,11 +17,6 @@ export interface QiniuImageProviderOptions extends Omit<ImageQueueWaitOptions, '
 }
 
 const api = 'qiniu-image-queue'
-const catalog = {
-  'google/nano-banana-2.1': 'Nano Banana 2.1',
-  'fal-ai/gemini-3-pro-image-preview': 'Nano Banana Pro',
-}
-
 function imagePayload({ prompt, references }: QueueImageInput, options?: ImagesOptions): Record<string, unknown> {
   const resolution = options?.size
   if (resolution !== undefined && !['1K', '2K', '4K'].includes(resolution))
@@ -40,7 +36,7 @@ function imagePayload({ prompt, references }: QueueImageInput, options?: ImagesO
   }
 }
 
-function queueEndpoint(baseUrl = 'https://api.qnaigc.com/queue'): URL {
+function queueEndpoint(baseUrl = QINIU_QUEUE_IMAGE_MODELS[0].baseUrl): URL {
   const endpoint = new URL(baseUrl)
   endpoint.pathname = endpoint.pathname.replace(/\/+$/, '').replace(/\/v1$/, '/queue')
   if (!endpoint.pathname || endpoint.pathname === '/')
@@ -49,23 +45,12 @@ function queueEndpoint(baseUrl = 'https://api.qnaigc.com/queue'): URL {
 }
 
 function qiniuAdapter(config: QiniuImageProviderOptions): ReturnType<typeof imageAdapter> {
-  const id = config.id ?? 'qiniu-queue'
+  const id = config.id ?? QINIU_QUEUE_IMAGE_MODELS[0].provider
   const endpoint = queueEndpoint(config.baseUrl)
-  const models: ImageModel<typeof api>[] = Object.entries(catalog).map(([model, name]) => ({
-    type: 'image',
-    id: model,
-    name,
-    api,
+  const models = QINIU_QUEUE_IMAGE_MODELS.map(model => ({
+    ...model,
     provider: id,
     baseUrl: endpoint.href,
-    input: ['text', 'image'],
-    output: ['image'],
-    cost: {
-      input: 0,
-      output: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-    },
   }))
 
   return imageAdapter({

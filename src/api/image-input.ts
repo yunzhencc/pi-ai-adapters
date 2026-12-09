@@ -1,4 +1,5 @@
 import type { ImagesContext } from '@earendil-works/pi-ai'
+import { contentText } from '@earendil-works/pi-ai'
 
 export type ImageReference
   = | { url: string, data?: never, mimeType?: never }
@@ -11,7 +12,7 @@ export interface ImageGenerationRequest {
 
 export function fromPiImagesContext(context: ImagesContext): ImageGenerationRequest {
   return {
-    prompt: context.input.filter(item => item.type === 'text').map(item => item.text).join('\n'),
+    prompt: contentText(context.input),
     references: context.input.filter(item => item.type === 'image').map(({ data, mimeType }) => ({ data, mimeType })),
   }
 }

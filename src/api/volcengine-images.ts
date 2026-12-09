@@ -1,3 +1,4 @@
+import { isRecord } from '@earendil-works/pi-ai/api/json-request'
 import { readResponseBytes, requestSignal } from './http.js'
 
 export interface VolcengineImageRequest {
@@ -54,10 +55,6 @@ export interface VolcengineImagesClientOptions {
 
 export interface VolcengineImagesClient {
   generate: (input: VolcengineImageRequest, signal?: AbortSignal) => Promise<VolcengineImageResponse>
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
 function coordinates(value: unknown): boolean {

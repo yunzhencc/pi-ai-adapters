@@ -1,5 +1,6 @@
 import type { VideoQueueResult } from './video-queue.js'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { isRecord } from '@earendil-works/pi-ai/api/json-request'
 import { readResponseBytes, requestSignal } from './http.js'
 
 interface FalQueueOptions {
@@ -41,9 +42,9 @@ function routePath(route: string, kind: string): string {
 }
 
 function record(value: unknown, kind: string): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value))
+  if (!isRecord(value))
     throw new Error(`${kind} queue returned an invalid response`)
-  return value as Record<string, unknown>
+  return value
 }
 
 type FalQueueStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'

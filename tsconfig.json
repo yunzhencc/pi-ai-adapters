@@ -5,6 +5,7 @@
       "ES2024"
     ],
     "module": "Preserve",
+    "allowImportingTsExtensions": true,
     "strict": true,
     "noEmit": true,
     "esModuleInterop": true,
@@ -13,6 +14,7 @@
   },
   "include": [
     "*.ts",
+    "catalog/**/*.ts",
     "src/**/*.ts",
     "test/**/*.ts"
   ]
