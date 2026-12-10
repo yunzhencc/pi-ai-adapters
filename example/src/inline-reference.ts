@@ -1,0 +1,372 @@
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
+import type { Editor, JSONContent } from '@tiptap/react'
+import type { GenerationInput, ReferencePosition } from './generation-record'
+import type { DocumentAttachment, DocumentPosition } from './server/history'
+import { NodeSelection, Plugin, TextSelection } from '@tiptap/pm/state'
+import { Node } from '@tiptap/react'
+import { validReferencePositions } from './generation-record'
+
+const name = 'imageReference'
+const documentName = 'documentReference'
+const caretStop = '\u200B'
+const documentIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
+
+function isInlineAttachment(node: ProseMirrorNode | null): boolean {
+  return node?.type.name === name || node?.type.name === documentName
+}
+
+function stripCaretStops(text: string): string {
+  return text.replaceAll(caretStop, '')
+}
+
+export function promptText(editor: Editor): string {
+  // The invisible caret stop is editor state only.
+  return stripCaretStops(editor.getText({ blockSeparator: '\n' })).trim()
+}
+const localImage = /^[a-f0-9-]{36}\.(?:png|jpeg|webp|gif|avif)$/
+
+export function referenceNode(file: string, index?: number): JSONContent {
+  return {
+    type: name,
+    attrs: index === undefined
+      ? { file }
+      : { file, index },
+  }
+}
+
+export function documentReferenceNode(attachment: DocumentAttachment): JSONContent {
+  return {
+    type: documentName,
+    attrs: { ...attachment },
+  }
+}
+
+export function inlineDocuments(doc: JSONContent): DocumentAttachment[] {
+  const attachments = new Map<string, DocumentAttachment>()
+  for (const block of doc.content ?? []) {
+    for (const node of block.content ?? []) {
+      const { id, name } = node.attrs ?? {}
+      if (node.type === documentName && typeof id === 'string' && documentIdPattern.test(id) && typeof name === 'string' && !attachments.has(id))
+        attachments.set(id, { id, name })
+    }
+  }
+  return [
+    ...attachments.values(),
+  ]
+}
+
+export const InlineDocument = Node.create({
+  name: documentName,
+  inline: true,
+  group: 'inline',
+  atom: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      id: {
+        default: '',
+        rendered: false,
+        parseHTML: element => element.getAttribute('data-document-id'),
+      },
+      name: {
+        default: '',
+        rendered: false,
+        parseHTML: element => element.getAttribute('data-document-name'),
+      },
+    }
+  },
+  parseHTML() {
+    return [
+      {
+        tag: 'span[data-document-id][data-document-name]',
+        getAttrs: element => typeof element !== 'string'
+          && documentIdPattern.test(element.getAttribute('data-document-id') ?? '') && !!element.getAttribute('data-document-name')
+          ? null
+          : false,
+      },
+    ]
+  },
+  renderText() {
+    return ''
+  },
+  renderHTML({ node }) {
+    const label = String(node.attrs.name)
+    return [
+      'span',
+      {
+        'class': 'inline-document-reference',
+        'contenteditable': 'false',
+        'data-document-id': node.attrs.id,
+        'data-document-name': label,
+        'aria-label': label,
+        'title': label,
+      },
+      [
+        'span',
+        { 'class': 'document-reference-icon', 'aria-hidden': 'true' },
+      ],
+      [
+        'span',
+        { class: 'document-reference-name' },
+        label,
+      ],
+    ]
+  },
+})
+
+function orderedReferences(doc: JSONContent): string[] {
+  const files = new Set<string>()
+  for (const block of doc.content ?? []) {
+    for (const node of block.content ?? []) {
+      const file = node.attrs?.file
+      if (node.type === name && typeof file === 'string' && localImage.test(file))
+        files.add(file)
+    }
+  }
+  return [...files]
+}
+
+type GenerationPrompt = Pick<GenerationInput, 'prompt' | 'references' | 'referencePositions'>
+
+export function generationPrompt(doc: JSONContent): GenerationPrompt {
+  return serializePrompt(doc, []).generation
+}
+
+export function agentPrompt(doc: JSONContent): GenerationPrompt & {
+  documentAttachments: DocumentAttachment[]
+  documentPositions: DocumentPosition[]
+} {
+  const documentAttachments = inlineDocuments(doc)
+  const { generation, documentPositions } = serializePrompt(doc, documentAttachments)
+  return { ...generation, documentAttachments, documentPositions }
+}
+
+function serializePrompt(doc: JSONContent, documents: DocumentAttachment[]): {
+  generation: GenerationPrompt
+  documentPositions: DocumentPosition[]
+} {
+  let text = ''
+  const references = orderedReferences(doc)
+  const positions: ReferencePosition[] = []
+  const documentPositions: DocumentPosition[] = []
+  const documentIndexes = new Map(documents.map(({ id }, index) => [id, index]))
+  for (const block of doc.content ?? []) {
+    for (const node of block.content ?? []) {
+      if (node.type === 'text') {
+        text += stripCaretStops(node.text ?? '')
+      }
+      else if (node.type === 'hardBreak') {
+        text += '\n'
+      }
+      else if (node.type === name && typeof node.attrs?.file === 'string' && localImage.test(node.attrs.file)) {
+        const file = node.attrs.file
+        const referenceIndex = references.indexOf(file)
+        positions.push({ offset: text.length, referenceIndex })
+        text += `图片${referenceIndex + 1}`
+      }
+      else if (node.type === documentName) {
+        const documentIndex = documentIndexes.get(node.attrs?.id)
+        if (documentIndex !== undefined)
+          documentPositions.push({ offset: text.length, documentIndex })
+      }
+    }
+    text += '\n'
+  }
+  const prompt = text.trim()
+  const leadingSpace = text.length - text.trimStart().length
+  return {
+    generation: {
+      prompt,
+      ...(positions.length > 0 && {
+        references,
+        referencePositions: positions.map(({ offset, referenceIndex }) => ({ offset: offset - leadingSpace, referenceIndex })),
+      }),
+    },
+    documentPositions: documentPositions.map(({ offset, documentIndex }) => ({
+      offset: Math.max(0, Math.min(prompt.length, offset - leadingSpace)),
+      documentIndex,
+    })),
+  }
+}
+
+export function generationDocument({ prompt, references = [], referencePositions }: GenerationPrompt): JSONContent {
+  const paragraphs: JSONContent[] = []
+  let content: JSONContent[] = []
+  function appendText(value: string): void {
+    for (const [index, line] of value.split('\n').entries()) {
+      if (index) {
+        paragraphs.push({ type: 'paragraph', content })
+        content = []
+      }
+      if (line)
+        content.push({ type: 'text', text: line })
+    }
+  }
+  let cursor = 0
+  const valid = validReferencePositions(prompt, references, referencePositions)
+  if (valid) {
+    for (const { offset, referenceIndex } of referencePositions) {
+      appendText(prompt.slice(cursor, offset))
+      content.push(referenceNode(references[referenceIndex]!, referenceIndex + 1))
+      cursor = offset + `图片${referenceIndex + 1}`.length
+    }
+  }
+  appendText(prompt.slice(cursor))
+  if (!valid)
+    content.push(...references.map((file, index) => referenceNode(file, index + 1)))
+  paragraphs.push({ type: 'paragraph', content })
+  return { type: 'doc', content: paragraphs }
+}
+
+export function inlineReferences(editor: Editor): string[] {
+  return orderedReferences(editor.getJSON())
+}
+
+export function clearInlineReferences(editor: Editor): void {
+  const tr = editor.state.tr
+  editor.state.doc.descendants((node, position) => {
+    if (node.type.name === name)
+      tr.delete(tr.mapping.map(position), tr.mapping.map(position + node.nodeSize))
+  })
+  if (tr.docChanged)
+    editor.view.dispatch(tr)
+}
+
+export const InlineReference = Node.create({
+  name,
+  inline: true,
+  group: 'inline',
+  atom: true,
+  draggable: true,
+  priority: 110,
+  addAttributes() {
+    return {
+      file: {
+        default: '',
+        parseHTML: element => element.getAttribute('data-reference-file'),
+        rendered: false,
+      },
+      index: { default: null, rendered: false },
+    }
+  },
+  parseHTML() {
+    return [
+      {
+        tag: 'span[data-reference-file]',
+        getAttrs: element => typeof element !== 'string' && localImage.test(element.getAttribute('data-reference-file') ?? '')
+          ? null
+          : false,
+      },
+    ]
+  },
+  renderText() {
+    return ''
+  },
+  renderHTML({ node }) {
+    const label = `图片${node.attrs.index ?? 1}`
+    const file = String(node.attrs.file)
+    return [
+      'span',
+      {
+        'class': 'inline-image-reference',
+        'data-reference-file': file,
+        'contenteditable': 'false',
+        'aria-label': label,
+      },
+      [
+        'img',
+        {
+          src: `/api/images?file=${encodeURIComponent(file)}&variant=chip`,
+          alt: '',
+          decoding: 'async',
+          draggable: 'false',
+        },
+      ],
+      ['span', label],
+    ]
+  },
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        props: {
+          handleKeyDown(view, event) {
+            const { selection, doc } = view.state
+            if (!selection.empty || event.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey)
+              return false
+            const { $from } = selection
+            const { pos, nodeBefore, nodeAfter } = $from
+            const afterStop = nodeBefore?.text === caretStop
+            const beforePosition = afterStop
+              ? pos - 1
+              : pos
+            const previous = doc.resolve(beforePosition).nodeBefore
+            if ((event.key === 'Backspace' || event.key === 'ArrowLeft') && previous && isInlineAttachment(previous)) {
+              const start = beforePosition - previous.nodeSize
+              if (event.key === 'Backspace')
+                view.dispatch(view.state.tr.delete(start, pos))
+              else
+                view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, start)))
+              return true
+            }
+            if (event.key === 'ArrowRight' && nodeAfter && isInlineAttachment(nodeAfter)) {
+              const end = pos + nodeAfter.nodeSize
+              if (doc.resolve(end).nodeAfter?.text === caretStop) {
+                view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, end + 1)))
+                return true
+              }
+            }
+            return false
+          },
+        },
+        appendTransaction(transactions, _old, state) {
+          if (!transactions.some(transaction => transaction.docChanged))
+            return null
+          const files = orderedReferences(state.doc.toJSON())
+          const tr = state.tr
+          const edits: { from: number, to: number, text: string }[] = []
+          state.doc.descendants((block, position) => {
+            if (!block.isTextblock)
+              return
+            block.forEach((node, offset, childIndex) => {
+              const from = position + 1 + offset
+              const to = from + node.nodeSize
+              const previous = block.maybeChild(childIndex - 1)
+              const next = block.maybeChild(childIndex + 1)
+              if (isInlineAttachment(node)) {
+                const index = files.indexOf(node.attrs.file) + 1
+                if (index > 0 && node.attrs.index !== index)
+                  tr.setNodeAttribute(from, 'index', index)
+                if (!next?.isText && next?.type.name !== 'hardBreak')
+                  edits.push({ from: to, to, text: caretStop })
+              }
+              else if (node.text?.includes(caretStop)) {
+                const keepFirst = !stripCaretStops(node.text) && isInlineAttachment(previous) && !next?.isText
+                const positions = [
+                  ...node.text.matchAll(/\u200B/g),
+                ].slice(Number(keepFirst))
+                for (const { index } of positions)
+                  edits.push({ from: from + index, to: from + index + 1, text: '' })
+              }
+            })
+            return false
+          })
+          for (const { from, to, text } of edits.reverse()) {
+            if (text)
+              tr.insertText(text, from, to)
+            else
+              tr.delete(from, to)
+          }
+          // ProseMirror selects a dropped atom. Resume typing immediately after the chip.
+          const selection = state.selection
+          if (transactions.some(transaction => transaction.getMeta('uiEvent') === 'drop')
+            && selection instanceof NodeSelection && isInlineAttachment(selection.node)) {
+            tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(selection.to)))
+          }
+          return tr.docChanged || tr.selectionSet
+            ? tr
+            : null
+        },
+      }),
+    ]
+  },
+})

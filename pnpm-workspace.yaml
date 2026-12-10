@@ -2,7 +2,14 @@ minimumReleaseAgeExcludePrune: true
 trustPolicy: no-downgrade
 shellEmulator: true
 
+packages:
+  - example
+
+overrides:
+  '@ai-sdk/provider-utils@3.0.48>undici': 6.29.2
+
 allowBuilds:
+  '@scarf/scarf': false
   esbuild: true
   fsevents: false
   protobufjs: true

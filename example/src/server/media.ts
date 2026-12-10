@@ -1,0 +1,561 @@
+import type { ImageReference } from 'pi-ai-adapters'
+import type { GenerationInput, ReferencePosition } from '../generation-record'
+import type { ImageSettings } from '../image-settings'
+import type { VideoModelId, VideoSettings } from '../video-settings'
+import type { ThreadMediaFile } from './history'
+import { Buffer } from 'node:buffer'
+import { openAsBlob } from 'node:fs'
+import { mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import process from 'node:process'
+import { createQiniuImageClient, createQiniuImageProvider, createQiniuVideoClient } from 'pi-ai-adapters/qiniu'
+import { createVolcengineImageClient, createVolcengineImageProvider } from 'pi-ai-adapters/volcengine'
+import sharp from 'sharp'
+import { maxGenerationReferences, maxReferenceFileBytes, validReferencePositions } from '../generation-record'
+import { imageCapabilities, normalizeImageSettings } from '../image-settings'
+import { isWanModel, normalizeVideoSettings } from '../video-settings'
+import { chatDatabasePath, claimSessionMode, hasImageArtifact, hasStoredMedia, isDeletedThread, saveMediaExchange, saveUploadedImage, trackThreadRun } from './history'
+
+const queueImageModels = createQiniuImageProvider().getAllModels?.() ?? []
+const seedreamModels = createVolcengineImageProvider({ target: 'modelink' }).getAllModels?.() ?? []
+
+const videoModels = [
+  { id: 'alibaba/wan-3.0-prime', name: 'Wan 3.0 Prime' },
+  { id: 'alibaba/wan-3.0', name: 'Wan 3.0' },
+  { id: 'kling-v2-6', name: 'Kling 2.6 Pro' },
+  { id: 'kling-v2-5-turbo', name: 'Kling 2.5 Turbo Pro' },
+] as const
+
+export const mediaModels = {
+  image: {
+    provider: '七牛云',
+    defaultId: 'google/nano-banana-2-lite',
+    models: [
+      ...queueImageModels,
+      ...seedreamModels,
+    ].map(({ id, name }) => ({
+      id,
+      name,
+      capabilities: imageCapabilities(id),
+    })),
+  },
+  video: {
+    provider: '七牛云',
+    defaultId: videoModels[0].id,
+    models: videoModels,
+  },
+}
+
+type MediaKind = 'image' | 'video'
+
+const maxVideoBytes = 100 * 1024 * 1024
+
+function mediaPath(kind: MediaKind, filename: string): string {
+  return join(dirname(chatDatabasePath()), `${kind}s`, filename)
+}
+
+function uploadedImageFormat(bytes: Buffer): string | undefined {
+  if (bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a')
+    return 'png'
+  if (bytes.subarray(0, 3).toString('hex') === 'ffd8ff')
+    return 'jpeg'
+  if (['GIF87a', 'GIF89a'].includes(bytes.toString('latin1', 0, 6)))
+    return 'gif'
+  if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP')
+    return 'webp'
+  if (bytes.toString('latin1', 4, 8) === 'ftyp') {
+    const boxEnd = Math.min(bytes.readUInt32BE(0), bytes.length)
+    for (let offset = 8; offset + 4 <= boxEnd; offset += 4) {
+      if (offset !== 12 && ['avif', 'avis'].includes(bytes.toString('latin1', offset, offset + 4)))
+        return 'avif'
+    }
+  }
+}
+
+export async function uploadReference(request: Request): Promise<Response> {
+  const query = new URL(request.url).searchParams
+  const threadId = query.get('sessionId')
+  if (!threadId || !/^[a-z0-9-]{1,64}$/i.test(threadId))
+    return Response.json({ error: '无效的会话。' }, { status: 400 })
+  if (!request.body || !/^multipart\/form-data\s*;/i.test(request.headers.get('content-type') ?? ''))
+    return Response.json({ error: '请选择一张参考图片。' }, { status: 400 })
+
+  // Bound the entire multipart body, including requests without Content-Length.
+  const maxBody = maxReferenceFileBytes + 64 * 1024
+  let received = 0
+  const body = request.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      received += chunk.byteLength
+      if (received > maxBody)
+        throw new Error('Upload too large')
+      controller.enqueue(chunk)
+    },
+  }))
+  const form = await new Response(body, { headers: request.headers }).formData().catch(() => null)
+  const file = form?.get('file')
+  if (received > maxBody || (file instanceof Blob && file.size > maxReferenceFileBytes))
+    return Response.json({ error: '单张参考图片不能超过 20 MB。' }, { status: 413 })
+  if (!(file instanceof Blob) || form?.getAll('file').length !== 1)
+    return Response.json({ error: '请选择一张参考图片。' }, { status: 400 })
+  const bytes = Buffer.from(await file.arrayBuffer())
+  const format = uploadedImageFormat(bytes)
+  if (!format)
+    return Response.json({ error: '请选择 PNG、JPEG、WebP、GIF 或 AVIF 图片。' }, { status: 415 })
+  if (['video', 'agent'].includes(query.get('mode') ?? '') && !['png', 'jpeg', 'webp'].includes(format))
+    return Response.json({ error: '参考图片须为 PNG、JPEG 或 WebP。' }, { status: 415 })
+
+  const filename = `${crypto.randomUUID()}.${format}`
+  const path = mediaPath('image', filename)
+  await mkdir(dirname(path), { recursive: true })
+  const handle = await open(path, 'wx')
+  try {
+    await handle.writeFile(bytes).finally(() => handle.close())
+    saveUploadedImage(threadId, filename)
+  }
+  catch (error) {
+    await unlink(path)
+    if (isDeletedThread(threadId))
+      return Response.json({ error: '此对话已删除。' }, { status: 410 })
+    throw error
+  }
+  return Response.json({ file: filename })
+}
+
+function mediaFormat(kind: MediaKind, filename: string): string | undefined {
+  const format = /^[a-f0-9-]{36}\.(png|jpeg|webp|gif|avif|mp4)$/.exec(filename)?.[1]
+  return (kind === 'video') === (format === 'mp4')
+    ? format
+    : undefined
+}
+
+const thumbnailSizes = {
+  chip: { width: 32, height: 32, fit: 'cover' },
+  preview: { width: 560, withoutEnlargement: true },
+} as const
+
+type ThumbnailVariant = keyof typeof thumbnailSizes
+const pendingThumbnails = new Map<string, Promise<void>>()
+
+function thumbnailPath(filename: string, variant: ThumbnailVariant): string {
+  return `${mediaPath('image', filename)}.${variant}.webp`
+}
+
+async function serveThumbnail(filename: string, variant: ThumbnailVariant): Promise<Response> {
+  const path = thumbnailPath(filename, variant)
+  async function openThumbnail(): Promise<Blob | null> {
+    try {
+      return await openAsBlob(path, { type: 'image/webp' })
+    }
+    catch {
+      return null
+    }
+  }
+  let file = await openThumbnail()
+  if (!file) {
+    let pending = pendingThumbnails.get(path)
+    if (!pending) {
+      const temporary = `${path}.${crypto.randomUUID()}.tmp`
+      pending = (async () => {
+        try {
+          await sharp(mediaPath('image', filename))
+            .autoOrient()
+            .resize(thumbnailSizes[variant])
+            .webp()
+            .toFile(temporary)
+          if (hasStoredMedia('image', filename))
+            await rename(temporary, path)
+          if (!hasStoredMedia('image', filename))
+            await unlink(path).catch(() => {})
+        }
+        finally {
+          await unlink(temporary).catch(() => {})
+          pendingThumbnails.delete(path)
+        }
+      })()
+      pendingThumbnails.set(path, pending)
+    }
+    await pending.catch(() => {})
+    file = await openThumbnail()
+  }
+  if (!file)
+    return new Response(null, { status: 404 })
+  return new Response(file, {
+    headers: {
+      'Content-Type': 'image/webp',
+      'Content-Length': String(file.size),
+      'Cache-Control': 'private, max-age=86400',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  })
+}
+
+export async function removeThreadMedia(files: ThreadMediaFile[]): Promise<void> {
+  // Older databases may contain arbitrary filenames. Only unlink files managed by this app.
+  await Promise.allSettled(files.filter(({ kind, filename }) => mediaFormat(kind, filename))
+    .flatMap(({ kind, filename }) => kind === 'image'
+      ? [
+          mediaPath(kind, filename),
+          thumbnailPath(filename, 'chip'),
+          thumbnailPath(filename, 'preview'),
+        ]
+      : [
+          mediaPath(kind, filename),
+        ])
+    .map(path => unlink(path)))
+}
+
+export async function serveMedia(request: Request, kind: MediaKind = 'image'): Promise<Response> {
+  const params = new URL(request.url).searchParams
+  const filename = params.get('file') ?? ''
+  const variant = params.get('variant')
+  const format = mediaFormat(kind, filename)
+  if (!format || !hasStoredMedia(kind, filename))
+    return new Response(null, { status: 404 })
+  if (kind === 'image' && (variant === 'chip' || variant === 'preview'))
+    return serveThumbnail(filename, variant)
+  const contentType = `${kind}/${format}`
+  const file = await openAsBlob(mediaPath(kind, filename), { type: contentType }).catch(() => null)
+  if (!file)
+    return new Response(null, { status: 404 })
+
+  const headers = new Headers({ 'Content-Type': contentType, 'Accept-Ranges': 'bytes', 'X-Content-Type-Options': 'nosniff' })
+  const range = request.headers.get('range')
+  if (kind !== 'video' || !range) {
+    headers.set('Content-Length', String(file.size))
+    return new Response(file, { headers })
+  }
+
+  const match = /^bytes=(\d*)-(\d*)$/.exec(range)
+  const first = match?.[1]
+  const last = match?.[2]
+  const start = first
+    ? Number(first)
+    : Math.max(0, file.size - Number(last))
+  const end = first && last
+    ? Math.min(file.size - 1, Number(last))
+    : file.size - 1
+  if (!match || (!first && !last) || !Number.isSafeInteger(start) || start > end) {
+    headers.set('Content-Range', `bytes */${file.size}`)
+    return new Response(null, { status: 416, headers })
+  }
+  headers.set('Content-Range', `bytes ${start}-${end}/${file.size}`)
+  headers.set('Content-Length', String(end - start + 1))
+  return new Response(file.slice(start, end + 1), { status: 206, headers })
+}
+
+interface ResolvedReference {
+  filename: string
+  data: string
+  mimeType: string
+}
+
+export async function resolveReferences(threadId: string, input: unknown, video = false): Promise<ResolvedReference[]> {
+  if (input === undefined)
+    return []
+  if (!Array.isArray(input) || input.length > maxGenerationReferences)
+    throw new Error(`最多引用 ${maxGenerationReferences} 张图片。`)
+
+  const references: ResolvedReference[] = []
+  for (const filename of new Set(input)) {
+    const format = typeof filename === 'string' && /^[a-f0-9-]{36}\.(png|jpeg|webp|gif|avif)$/.exec(filename)?.[1]
+    if (!format || !hasImageArtifact(threadId, filename))
+      throw new Error('找不到此会话中的参考图片。')
+    if (video && !['png', 'jpeg', 'webp'].includes(format))
+      throw new Error('参考图片须为 PNG、JPEG 或 WebP。')
+    const path = mediaPath('image', filename)
+    references.push({ filename, data: await readFile(path, 'base64'), mimeType: `image/${format}` })
+  }
+  return references
+}
+
+async function videoResultUrl(model: VideoModelId, prompt: string, settings: VideoSettings, references: ResolvedReference[], apiKey: string, signal: AbortSignal): Promise<string> {
+  const waitOptions = { signal, timeoutMs: 600_000 }
+  if (isWanModel(model)) {
+    const client = createQiniuVideoClient({ apiKey, model })
+    const { aspectRatio, resolution, duration, audio } = settings
+    const options = {
+      prompt,
+      aspectRatio,
+      resolution,
+      duration,
+      audio,
+    }
+    const ticket = await client.submit(references.length
+      ? {
+          ...options,
+          type: 'reference',
+          media: references.map(({ data, mimeType }) => ({ type: 'reference_image', url: `data:${mimeType};base64,${data}` })),
+        }
+      : { ...options, type: 'text' }, { signal })
+    return (await client.waitForResult(ticket, waitOptions)).url
+  }
+
+  const client = model === 'kling-v2-6'
+    ? createQiniuVideoClient({ apiKey, model })
+    : createQiniuVideoClient({ apiKey })
+  const ticket = await client.submit({
+    type: 'text',
+    prompt,
+    aspectRatio: settings.aspectRatio as '16:9' | '9:16' | '1:1',
+    duration: settings.duration as 5 | 10,
+    ...(model === 'kling-v2-6' && { generateAudio: settings.audio }),
+  }, { signal })
+  return (await client.waitForResult(ticket, waitOptions)).url
+}
+
+async function saveVideo(path: string, url: string, signal: AbortSignal): Promise<void> {
+  const download = new URL(url)
+  if (download.origin !== 'https://aitoken-video.qnaigc.com' || download.username || download.password)
+    throw new Error('Unexpected video origin')
+
+  const response = await fetch(download, { signal, redirect: 'error' })
+  if (!response.ok || !response.body || Number(response.headers.get('content-length')) > maxVideoBytes)
+    throw new Error('Video download failed')
+
+  const reader = response.body.getReader()
+  const file = await open(path, 'wx+')
+  try {
+    let size = 0
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done)
+        break
+      size += value.byteLength
+      if (size > maxVideoBytes)
+        throw new Error('Video exceeds the size limit')
+      await file.writeFile(value)
+    }
+    const header = Buffer.alloc(8)
+    if (size < 8 || (await file.read(header, 0, 8, 0)).bytesRead !== 8 || header.toString('ascii', 4) !== 'ftyp')
+      throw new Error('Expected an MP4 video')
+  }
+  finally {
+    await file.close()
+    await reader.cancel().catch(() => {})
+  }
+}
+
+function seedreamSize({ size, aspectRatio }: ImageSettings): string {
+  if (aspectRatio === 'auto')
+    return size
+  const [width, height] = aspectRatio.split(':').map(Number)
+  const edge = Number.parseFloat(size) * 1024
+  const scale = edge / Math.sqrt(width * height)
+  return `${Math.round(width * scale)}x${Math.round(height * scale)}`
+}
+
+async function generateImages(model: string, prompt: string, settings: ImageSettings, references: ImageReference[], apiKey: string, signal: AbortSignal): Promise<{ format: string, data: string }[]> {
+  const seedream = seedreamModels.some(item => item.id === model)
+  const client = seedream
+    ? createVolcengineImageClient({ apiKey, target: 'modelink' })
+    : createQiniuImageClient({ apiKey })
+  const request = {
+    model,
+    prompt,
+    ...(references.length && { references }),
+    size: seedream
+      ? seedreamSize(settings)
+      : settings.size,
+    ...(seedream || settings.aspectRatio === 'auto'
+      ? {}
+      : { aspectRatio: settings.aspectRatio }),
+  }
+  const results = await Promise.allSettled(
+    Array.from({ length: settings.count }, () => client.generateImages(request, { signal })),
+  )
+  return results.flatMap((result) => {
+    if (result.status !== 'fulfilled' || result.value.stopReason !== 'stop')
+      return []
+    const image = result.value.output.find(item => item.type === 'image')
+    const format = image && /^image\/(png|jpeg|webp|gif|avif)$/.exec(image.mimeType)?.[1]
+    return image?.data && format
+      ? [
+          { data: image.data, format },
+        ]
+      : []
+  })
+}
+
+function readSettings<Settings extends ImageSettings | VideoSettings>(
+  input: unknown,
+  normalize: (input: Partial<Record<keyof Settings, unknown>>) => Settings,
+): Settings | undefined {
+  if (input !== undefined && (input === null || typeof input !== 'object' || Array.isArray(input)))
+    return
+  const supplied = (input ?? {}) as Partial<Record<keyof Settings, unknown>>
+  const settings = normalize(supplied)
+  if (Object.entries(supplied).every(([key, value]) => Object.hasOwn(settings, key) && settings[key as keyof Settings] === value))
+    return settings
+}
+
+async function resolveGenerationReferences(threadId: string, input: unknown, videoModel?: VideoModelId): Promise<ResolvedReference[] | Response> {
+  try {
+    const references = await resolveReferences(threadId, input, videoModel !== undefined)
+    if (references.length && videoModel && !isWanModel(videoModel))
+      return Response.json({ error: '请使用 Wan 模型生成带参考图片的视频。' }, { status: 400 })
+    return references
+  }
+  catch (error) {
+    return Response.json({
+      error: error instanceof Error && !('code' in error)
+        ? error.message
+        : '无法读取参考图片。',
+    }, { status: 400 })
+  }
+}
+
+export async function generateMedia(request: Request, kind: MediaKind = 'image'): Promise<Response> {
+  const label = kind === 'image'
+    ? '图片'
+    : '视频'
+  const threadId = new URL(request.url).searchParams.get('sessionId')
+  const input = await request.json().catch(() => null)
+  const prompt = typeof input?.prompt === 'string'
+    ? input.prompt.trim()
+    : ''
+  if (!threadId || !/^[a-z0-9-]{1,64}$/i.test(threadId) || !prompt || prompt.length > 100_000)
+    return Response.json({ error: `请输入有效的${label}提示词。` }, { status: 400 })
+
+  const requestedModel = input?.model === undefined
+    ? mediaModels[kind].defaultId
+    : input.model
+  const videoModel = kind === 'video'
+    ? videoModels.find(item => item.id === requestedModel)
+    : undefined
+  const model = kind === 'video'
+    ? videoModel
+    : mediaModels.image.models.find(item => item.id === requestedModel)
+  if (!model)
+    return Response.json({ error: `所选${label}模型不可用。` }, { status: 400 })
+
+  const settings = videoModel
+    ? readSettings(input?.settings, (supplied: Partial<Record<keyof VideoSettings, unknown>>) => normalizeVideoSettings(videoModel.id, supplied))
+    : readSettings(input?.settings, (supplied: Partial<Record<keyof ImageSettings, unknown>>) => normalizeImageSettings(imageCapabilities(model.id), supplied))
+  if (!settings)
+    return Response.json({ error: `所选模型不支持这些${label}参数。` }, { status: 400 })
+
+  const apiKey = process.env.QINIU_API_KEY?.trim()
+  if (!apiKey)
+    return Response.json({ error: '请先为创作台配置 QINIU_API_KEY。' }, { status: 503 })
+
+  const references = await resolveGenerationReferences(threadId, input?.references, videoModel?.id)
+  if (references instanceof Response)
+    return references
+  const positions: unknown = input?.referencePositions
+  if (positions !== undefined && !validReferencePositions(prompt, references.map(reference => reference.filename), positions))
+    return Response.json({ error: '参考图在提示词中的位置无效。' }, { status: 400 })
+  if (!claimSessionMode(threadId, kind))
+    return Response.json({ error: '此对话当前无法使用该生成模式。' }, { status: 409 })
+
+  const finish = trackThreadRun(threadId)
+  try {
+    return await generateExchange(request, threadId, kind, label, model, videoModel?.id, prompt, apiKey, settings, references, positions)
+  }
+  finally {
+    finish()
+  }
+}
+
+async function generateVideos(model: VideoModelId, prompt: string, settings: VideoSettings, references: ResolvedReference[], apiKey: string, signal: AbortSignal): Promise<string[]> {
+  const results = await Promise.allSettled(Array.from({ length: settings.count }, async () => {
+    const filename = `${crypto.randomUUID()}.mp4`
+    const path = mediaPath('video', filename)
+    try {
+      const url = await videoResultUrl(model, prompt, settings, references, apiKey, signal)
+      await saveVideo(path, url, signal)
+      return filename
+    }
+    catch (error) {
+      await unlink(path).catch(() => {})
+      throw error
+    }
+  }))
+  return results.flatMap(result => result.status === 'fulfilled'
+    ? [result.value]
+    : [])
+}
+
+async function generateExchange(
+  request: Request,
+  threadId: string,
+  kind: MediaKind,
+  label: string,
+  model: { id: string, name: string },
+  videoModel: VideoModelId | undefined,
+  prompt: string,
+  apiKey: string,
+  settings: ImageSettings | VideoSettings,
+  references: ResolvedReference[],
+  referencePositions?: ReferencePosition[],
+): Promise<Response> {
+  const signal = AbortSignal.any([
+    request.signal,
+    AbortSignal.timeout(kind === 'video'
+      ? 660_000
+      : 180_000),
+  ])
+  const files: string[] = []
+  try {
+    await mkdir(dirname(mediaPath(kind, 'output')), { recursive: true })
+    if (videoModel) {
+      files.push(...await generateVideos(videoModel, prompt, settings as VideoSettings, references, apiKey, signal))
+    }
+    else {
+      for (const image of await generateImages(model.id, prompt, settings as ImageSettings, references.map(({ data, mimeType }) => ({ data, mimeType })), apiKey, signal)) {
+        const filename = `${crypto.randomUUID()}.${image.format}`
+        files.push(filename)
+        await writeFile(mediaPath(kind, filename), Buffer.from(image.data, 'base64'), { flag: 'wx' })
+      }
+    }
+    if (!files.length)
+      throw new Error('No output')
+    const user = {
+      id: crypto.randomUUID(),
+      role: 'user',
+      content: prompt,
+    } as const
+    const [assistant, ...additional] = files.map(filename => ({
+      id: filename.slice(0, 36),
+      role: 'assistant' as const,
+      content: '',
+      [kind]: filename,
+    }))
+    const input: GenerationInput = kind === 'video'
+      ? {
+          mode: kind,
+          prompt,
+          model: model.id,
+          settings: settings as VideoSettings,
+        }
+      : {
+          mode: kind,
+          prompt,
+          model: model.id,
+          settings: settings as ImageSettings,
+        }
+    if (references.length)
+      input.references = references.map(reference => reference.filename)
+    if (referencePositions?.length)
+      input.referencePositions = referencePositions
+    const generation = { input, modelName: model.name }
+    saveMediaExchange(threadId, { ...user, generation }, assistant, ...additional)
+    const unit = { image: '张图片', video: '段视频' }[kind]
+    const additionalKey = { image: 'additionalImages', video: 'additionalVideos' }[kind]
+    const warning = files.length < settings.count
+      ? `已生成 ${files.length}/${settings.count} ${unit}，其余生成失败。`
+      : undefined
+    return Response.json({
+      user,
+      assistant,
+      generation,
+      ...(additional.length && { [additionalKey]: additional }),
+      ...(warning && { warning }),
+    })
+  }
+  catch {
+    await Promise.allSettled(files.map(filename => unlink(mediaPath(kind, filename))))
+    if (isDeletedThread(threadId))
+      return Response.json({ error: '此对话已删除。' }, { status: 410 })
+    return Response.json({ error: `${label}生成失败，请重试。` }, { status: 502 })
+  }
+}

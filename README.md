@@ -111,6 +111,10 @@ const result = await client.generateImages({
 
 [七牛队列结果接口文档](https://apidocs.qnaigc.com/413134656e0)
 
+## 对话创作示例
+
+[Pi 创作台](./example/README.md) 提供单页对话、流式回复和 SQLite 会话恢复，可用本地演示 Agent 启动。
+
 ## 开发
 
 ```sh

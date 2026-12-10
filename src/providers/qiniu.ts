@@ -127,3 +127,5 @@ export function createQiniuImageClient(config: QiniuImageProviderOptions & Image
 
 export type { QiniuKling26VideoInput, QiniuKlingVideoInput, QiniuVideoClientOptions, QiniuWanVideoInput, QiniuWanVideoModel, QiniuWanVideoReference } from '../api/qiniu-video.js'
 export { createQiniuVideoClient } from '../api/qiniu-video.js'
+
+export { QINIU_CHAT_MODELS } from './qiniu.models.js'

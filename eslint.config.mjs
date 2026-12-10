@@ -6,6 +6,9 @@ export default antfu({
   antislop: true,
   ignores: [
     'dist/**',
+    'example/src/styles.css',
+    'example/src/routeTree.gen.ts',
+
     '**/.eslintcache',
   ],
 })

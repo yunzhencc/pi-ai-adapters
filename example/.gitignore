@@ -1,0 +1,6 @@
+.env
+.data/
+.output/
+dist/
+.tanstack/
+src/routeTree.gen.ts

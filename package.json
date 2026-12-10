@@ -40,7 +40,12 @@
     "prepack": "pnpm run build"
   },
   "knip": {
-    "entry": ["src/models.generated.ts"]
+    "ignoreWorkspaces": ["example"],
+    "workspaces": {
+      ".": {
+        "entry": ["src/models.generated.ts"]
+      }
+    }
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "~1.8.0"
