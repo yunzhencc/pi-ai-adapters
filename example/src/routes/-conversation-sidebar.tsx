@@ -2,11 +2,14 @@ import type { HTMLAttributes, JSX } from 'react'
 import type { ChatThread } from '../server/history'
 import { ActionIcon, Button, Drawer, Menu, Modal, ScrollArea, Text } from '@mantine/core'
 import { useDisclosure, useWindowEvent } from '@mantine/hooks'
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 
 interface SidebarProps {
   resizeHandle: HTMLAttributes<HTMLDivElement> & { 'data-dragging'?: boolean }
   threads: ChatThread[]
+  pageStatus: 'idle' | 'loading' | 'error' | 'done'
+  nextCursor: string | null | undefined
+  onLoadMore: () => void
   current: string
   title: string
   busy: boolean
@@ -33,7 +36,7 @@ export function ConversationTitle({ title }: { title: string }): JSX.Element {
   return <h1 className="conversation-title" title={title} aria-label={title}>{label}</h1>
 }
 
-export function ConversationSidebar({ resizeHandle, threads, current, title, busy, running, onSelect, onRename, onDelete, onNew }: SidebarProps): JSX.Element {
+export function ConversationSidebar({ resizeHandle, threads, pageStatus, nextCursor, onLoadMore, current, title, busy, running, onSelect, onRename, onDelete, onNew }: SidebarProps): JSX.Element {
   const [opened, { open, close }] = useDisclosure(false)
   const [menuId, setMenuId] = useState<string | null>(null)
   const [editing, setEditing] = useState<ChatThread | null>(null)
@@ -41,8 +44,20 @@ export function ConversationSidebar({ resizeHandle, threads, current, title, bus
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [error, setError] = useState('')
+  const listViewport = useRef<HTMLDivElement>(null)
   const editActive = useRef(false)
   const trigger = useRef<HTMLButtonElement | null>(null)
+
+  const watchListEnd = useCallback((element: HTMLDivElement | null) => {
+    if (!element)
+      return
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting)
+        onLoadMore()
+    }, { root: listViewport.current })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [onLoadMore])
 
   useWindowEvent('resize', () => {
     if (opened && window.innerWidth > 540) {
@@ -128,7 +143,19 @@ export function ConversationSidebar({ resizeHandle, threads, current, title, bus
         新对话
       </Button>
       <Text size="xs" className="thread-label">最近对话</Text>
-      <ScrollArea className="thread-scroll" type="auto" scrollbarSize={6} scrollbars="y" classNames={{ content: 'thread-scroll-content' }}>
+      <ScrollArea
+        className="thread-scroll"
+        type="auto"
+        scrollbarSize={6}
+        scrollbars="y"
+        classNames={{ content: 'thread-scroll-content' }}
+        viewportRef={listViewport}
+        onScrollPositionChange={({ y }) => {
+          const viewport = listViewport.current
+          if (pageStatus === 'idle' && viewport && y + viewport.clientHeight >= viewport.scrollHeight - 1)
+            onLoadMore()
+        }}
+      >
         <nav aria-label="最近对话">
           {threads.map((thread) => {
             const run = running.get(thread.id)
@@ -253,6 +280,9 @@ export function ConversationSidebar({ resizeHandle, threads, current, title, bus
             )
           })}
         </nav>
+        {pageStatus === 'idle' && <div key={nextCursor} ref={watchListEnd} className="thread-page-end" aria-hidden="true" />}
+        {pageStatus === 'loading' && <Text size="xs" className="thread-page-status" role="status">正在加载对话…</Text>}
+        {pageStatus === 'error' && <Button size="compact-xs" variant="subtle" onClick={onLoadMore}>加载失败，重试</Button>}
       </ScrollArea>
       {error && !deleteTarget && <p className="thread-error" role="alert">{error}</p>}
     </>

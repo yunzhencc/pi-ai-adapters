@@ -1,4 +1,5 @@
 import type { GenerationDetails, ReferencePosition } from '../generation-record'
+import { Buffer } from 'node:buffer'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import process from 'node:process'
@@ -154,7 +155,76 @@ export function switchSessionMode(threadId: string, mode: 'image' | 'video'): bo
 }
 
 export function readHistory(threadId: string): ChatMessage[] {
-  return db().prepare('SELECT id, role, content, image, video, attachments FROM messages WHERE thread_id = ? ORDER BY rowid').all(threadId).flatMap(({ id, role, content, image, video, attachments }) =>
+  return decodeMessages(db().prepare('SELECT id, role, content, image, video, attachments FROM messages WHERE thread_id = ? ORDER BY rowid').all(threadId))
+}
+
+export function readHistoryPage(threadId: string, before?: number, limit = 30): {
+  messages: ChatMessage[]
+  generations: Record<string, GenerationDetails>
+  before: number | null
+} {
+  const connection = db()
+  const bound = before === undefined
+    ? ''
+    : 'AND messages.rowid < ?'
+  const rows = connection.prepare(`
+    SELECT messages.rowid AS sequence, messages.*, generation_records.details
+    FROM messages LEFT JOIN generation_records ON generation_records.message_id = messages.id
+    WHERE messages.thread_id = ? ${bound}
+    ORDER BY messages.rowid DESC LIMIT ?
+  `).all(threadId, ...(before === undefined
+    ? []
+    : [before]), limit + 1)
+  let hasMore = rows.length > limit
+  if (hasMore)
+    rows.pop()
+
+  const oldest = rows.at(-1)
+  // Keep a prompt and its generated artifacts together across page boundaries.
+  if (hasMore && oldest?.role === 'assistant' && (oldest.image || oldest.video)) {
+    const previous = connection.prepare(`
+      SELECT messages.rowid AS sequence, messages.*, generation_records.details
+      FROM messages LEFT JOIN generation_records ON generation_records.message_id = messages.id
+      WHERE messages.thread_id = ? AND messages.rowid < ?
+      ORDER BY messages.rowid DESC
+    `).iterate(threadId, Number(oldest.sequence))
+    for (const row of previous) {
+      if (row.role === 'user') {
+        rows.push(row)
+        hasMore = !!previous.next().value
+        break
+      }
+      if (!row.image && !row.video) {
+        hasMore = true
+        break
+      }
+      rows.push(row)
+      hasMore = false
+    }
+  }
+
+  const cursor = hasMore
+    ? Number(rows.at(-1)?.sequence)
+    : null
+  const generations = Object.fromEntries(rows.flatMap(row =>
+    typeof row.id === 'string' && typeof row.details === 'string'
+      ? [
+          [
+            row.id,
+            JSON.parse(row.details) as GenerationDetails,
+          ],
+        ]
+      : [],
+  ))
+  return {
+    messages: decodeMessages(rows.reverse()),
+    generations,
+    before: cursor,
+  }
+}
+
+function decodeMessages(rows: ReturnType<ReturnType<DatabaseSync['prepare']>['all']>): ChatMessage[] {
+  return rows.flatMap(({ id, role, content, image, video, attachments }) =>
     typeof id === 'string' && (role === 'user' || role === 'assistant') && typeof content === 'string'
       ? [
           {
@@ -263,33 +333,99 @@ export function saveMediaExchange(threadId: string, user: ChatMessage & { genera
   }
 }
 
-export function readThreads(): ChatThread[] {
+interface ThreadCursor {
+  lastMessage: number
+  id: string
+}
+
+export interface ChatThreadPage {
+  sessions: ChatThread[]
+  nextCursor: string | null
+  hasMore: boolean
+}
+
+const threadPageSize = 20
+
+export function parseThreadCursor(token: string): ThreadCursor | undefined {
+  if (!/^[\w-]{1,512}$/.test(token))
+    return undefined
+  try {
+    const cursor: unknown = JSON.parse(Buffer.from(token, 'base64url').toString('utf8'))
+    if (typeof cursor === 'object' && cursor !== null && 'lastMessage' in cursor && 'id' in cursor
+      && typeof cursor.lastMessage === 'number' && Number.isSafeInteger(cursor.lastMessage)
+      && cursor.lastMessage >= 0 && typeof cursor.id === 'string' && cursor.id.length > 0) {
+      return { lastMessage: cursor.lastMessage, id: cursor.id }
+    }
+  }
+  catch {
+    return undefined
+  }
+}
+
+function threadTitle(saved: unknown, prompt: unknown): string {
+  if (typeof saved === 'string')
+    return saved
+  return typeof prompt === 'string' && prompt.trim()
+    ? prompt.replace(/\s+/g, ' ').trim().slice(0, 60)
+    : '新对话'
+}
+
+export function readThreadTitle(threadId: string): string {
+  const connection = db()
+  const saved = connection.prepare('SELECT title FROM thread_titles WHERE thread_id = ?').get(threadId)?.title
+  const prompt = connection.prepare(
+    'SELECT content FROM messages WHERE thread_id = ? AND role = \'user\' ORDER BY rowid LIMIT 1',
+  ).get(threadId)?.content
+  return threadTitle(saved, prompt)
+}
+
+function selectThreads(cursor?: ThreadCursor, limit = -1): (ChatThread & ThreadCursor)[] {
+  const boundary = cursor ? 'WHERE (last_message < ? OR (last_message = ? AND id > ?))' : ''
   const rows = db().prepare(`
-    SELECT latest.thread_id AS id, thread_titles.title AS saved_title, (
+    WITH activity AS (
+      SELECT thread_id AS id, MAX(rowid) AS last_message FROM messages GROUP BY thread_id
+      UNION ALL
+      SELECT thread_id, 0 FROM thread_titles
+      WHERE NOT EXISTS (SELECT 1 FROM messages WHERE messages.thread_id = thread_titles.thread_id)
+    ), page AS (
+      SELECT id, last_message FROM activity ${boundary}
+      ORDER BY last_message DESC, id LIMIT ?
+    )
+    SELECT page.id, page.last_message, thread_titles.title AS saved_title, (
       SELECT content FROM messages AS first
-      WHERE first.thread_id = latest.thread_id AND first.role = 'user'
+      WHERE first.thread_id = page.id AND first.role = 'user'
       ORDER BY first.rowid LIMIT 1
-    ) AS title, MAX(latest.rowid) AS last_message
-    FROM messages AS latest
-    LEFT JOIN thread_titles ON thread_titles.thread_id = latest.thread_id
-    GROUP BY latest.thread_id
-    UNION ALL
-    SELECT thread_id, title, NULL, NULL FROM thread_titles
-    WHERE NOT EXISTS (SELECT 1 FROM messages WHERE messages.thread_id = thread_titles.thread_id)
-    ORDER BY last_message DESC, id
-  `).all()
-  return rows.flatMap(({ id, saved_title, title }) => typeof id === 'string'
-    ? [
-        {
-          id,
-          title: typeof saved_title === 'string'
-            ? saved_title
-            : typeof title === 'string' && title.trim()
-              ? title.replace(/\s+/g, ' ').trim().slice(0, 60)
-              : '新对话',
-        },
-      ]
-    : [])
+    ) AS title
+    FROM page LEFT JOIN thread_titles ON thread_titles.thread_id = page.id
+    ORDER BY page.last_message DESC, page.id
+  `).all(...(cursor
+    ? [cursor.lastMessage, cursor.lastMessage, cursor.id]
+    : []), limit)
+  return rows.map(row => ({
+    id: String(row.id),
+    lastMessage: Number(row.last_message),
+    title: threadTitle(row.saved_title, row.title),
+  }))
+}
+
+export function readThreads(): ChatThread[] {
+  return selectThreads().map(({ id, title }) => ({ id, title }))
+}
+
+export function readThreadPage(cursor?: ThreadCursor): ChatThreadPage {
+  const rows = selectThreads(cursor, threadPageSize + 1)
+  const hasMore = rows.length > threadPageSize
+  if (hasMore)
+    rows.pop()
+  const last = rows.at(-1)
+  const nextCursor = hasMore && last
+    ? Buffer.from(JSON.stringify({ lastMessage: last.lastMessage, id: last.id })).toString('base64url')
+    : null
+  return {
+    sessions: rows.map(({ id, title }) => ({ id, title })),
+    nextCursor,
+    hasMore,
+  }
 }
 
 export function readTitlePrompt(threadId: string, messageId: string): string | undefined {

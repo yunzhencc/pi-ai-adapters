@@ -1,9 +1,10 @@
 import type { AbstractAgent } from '@ag-ui/client'
 import type { JSONContent } from '@tiptap/react'
-import type { CSSProperties, JSX } from 'react'
+import type { CSSProperties, Dispatch, JSX, ReactNode, SetStateAction } from 'react'
+import type { VirtuosoHandle } from 'react-virtuoso'
 import type { ArtifactPreview, GenerationArtifact, GenerationDetails, GenerationInput } from '../generation-record'
 import type { ImageSettings } from '../image-settings'
-import type { ChatMessage, ChatThread } from '../server/history'
+import type { ChatMessage, ChatThread, ChatThreadPage } from '../server/history'
 import type { VideoModelId, VideoSettings } from '../video-settings'
 import { CopilotKitProvider, useCopilotKit } from '@copilotkit/react-core/v2'
 import { useAgent } from '@copilotkit/react-core/v2/headless'
@@ -14,7 +15,8 @@ import { createServerFn } from '@tanstack/react-start'
 import Placeholder from '@tiptap/extension-placeholder'
 import { useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { Virtuoso } from 'react-virtuoso'
 import { Streamdown } from 'streamdown'
 import { create } from 'zustand'
 import { maxGenerationReferences } from '../generation-record'
@@ -175,6 +177,8 @@ function Playground(): JSX.Element {
 }
 
 interface ConversationHistory {
+  title?: string
+  before?: number | null
   generations?: Record<string, GenerationDetails>
   messages: ChatMessage[]
   mode: CreationMode | null
@@ -186,11 +190,15 @@ class HistoryError extends Error {
   }
 }
 
-async function historyRequest(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', threadId?: string, input?: ChatMessage | { mode: CreationMode } | { title: string }): Promise<Response> {
+async function historyRequest(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', threadId?: string, input?: ChatMessage | { mode: CreationMode } | { title: string }, page?: { before?: number }): Promise<Response> {
   const url = threadId
     ? `/api/history?sessionId=${encodeURIComponent(threadId)}`
     : '/api/history'
-  const response = await fetch(url, {
+  const response = await fetch(page
+    ? `${url}&page=1${page.before === undefined
+      ? ''
+      : `&before=${page.before}`}`
+    : url, {
     method,
     headers: input
       ? { 'Content-Type': 'application/json' }
@@ -237,6 +245,11 @@ const filePickerAccept = {
 }
 const uploadLabels = { agent: '上传附件', image: '上传参考图', video: '上传参考图' }
 
+const timelineComponents = {
+  Header: ({ context }: { context: { header: ReactNode } }) => context.header,
+  Footer: ({ context }: { context: { footer: ReactNode } }) => context.footer,
+}
+
 function groupGenerationMessages(messages: readonly ChatMessage[]): {
   groups: Map<string, GenerationArtifact[]>
   children: Set<string>
@@ -277,6 +290,182 @@ function sessionIdFromUrl(): string | null {
   return new URLSearchParams(window.location.search).get('sessionId') || null
 }
 
+function useConversationHistory(threadId: string, restored: boolean, activeThread: { current: string }): {
+  historyMessages: ChatMessage[]
+  generations: Record<string, GenerationDetails>
+  older: number | null
+  olderStatus: 'idle' | 'loading' | 'error'
+  firstItemIndex: number
+  loadOlder: () => Promise<void>
+  resetOlder: () => void
+  installHistory: (page: Omit<ConversationHistory, 'mode'>, threadId: string) => void
+} {
+  const [historyMessages, setHistoryMessages] = useState<ChatMessage[]>([])
+  const [generations, setGenerations] = useState<Record<string, GenerationDetails>>({})
+  const [older, setOlder] = useState<number | null>(null)
+  const [olderStatus, setOlderStatus] = useState<'idle' | 'loading' | 'error'>('idle')
+  const [firstItemIndex, setFirstItemIndex] = useState(1_000_000)
+  const historyThread = useRef<string | undefined>(undefined)
+  const olderRequest = useRef<symbol | undefined>(undefined)
+
+  function resetOlder(): void {
+    olderRequest.current = undefined
+    setOlderStatus('idle')
+  }
+
+  function installHistory(page: Omit<ConversationHistory, 'mode'>, id: string): void {
+    const { messages, generations, before } = page
+    const sameThread = historyThread.current === id
+    historyThread.current = id
+    if (!sameThread) {
+      setHistoryMessages(messages)
+      setGenerations(generations ?? {})
+      setOlder(before ?? null)
+      setFirstItemIndex(1_000_000)
+      return
+    }
+    const incoming = new Map(messages.map(message => [message.id, message]))
+    setHistoryMessages((current) => {
+      const previous = new Set(current.map(message => message.id))
+      return [
+        ...current.map(message => incoming.get(message.id) ?? message),
+        ...messages.filter(message => !previous.has(message.id)),
+      ]
+    })
+    setGenerations(current => ({
+      ...current,
+      ...generations,
+    }))
+  }
+
+  async function loadOlder(): Promise<void> {
+    if (!restored || older === null || olderRequest.current)
+      return
+    const request = Symbol('older messages')
+    const isCurrent = (): boolean => activeThread.current === threadId && olderRequest.current === request
+    olderRequest.current = request
+    setOlderStatus('loading')
+    try {
+      const response = await historyRequest('GET', threadId, undefined, { before: older })
+      const { messages, generations, before } = await response.json() as ConversationHistory
+      if (!isCurrent())
+        return
+      const shown = new Set(historyMessages.map(message => message.id))
+      const prepended = messages.filter(message => !shown.has(message.id))
+      const { children } = groupGenerationMessages(prepended)
+      setFirstItemIndex(index => index - prepended.length + children.size)
+      setHistoryMessages(current => [
+        ...prepended,
+        ...current,
+      ])
+      setGenerations(current => ({
+        ...generations,
+        ...current,
+      }))
+      setOlder(before ?? null)
+      setOlderStatus('idle')
+    }
+    catch {
+      if (isCurrent())
+        setOlderStatus('error')
+    }
+    finally {
+      if (olderRequest.current === request)
+        olderRequest.current = undefined
+    }
+  }
+
+  return {
+    historyMessages,
+    generations,
+    older,
+    olderStatus,
+    firstItemIndex,
+    loadOlder,
+    resetOlder,
+    installHistory,
+  }
+}
+
+function useThreadList(): {
+  threads: ChatThread[]
+  setThreads: Dispatch<SetStateAction<ChatThread[]>>
+  pageStatus: 'idle' | 'loading' | 'error' | 'done'
+  nextCursor: string | null | undefined
+  loadMore: () => void
+  removeThread: (id: string) => void
+} {
+  const [threads, setThreads] = useState<ChatThread[]>([])
+  const [pageStatus, setPageStatus] = useState<'idle' | 'loading' | 'error' | 'done'>('loading')
+  const [nextCursor, setNextCursor] = useState<string | null>()
+  const cursor = useRef<string | null | undefined>(undefined)
+  const pending = useRef<AbortController | undefined>(undefined)
+  const removed = useRef(new Set<string>())
+
+  const loadMore = useCallback((): void => {
+    if (pending.current || cursor.current === null)
+      return
+    const request = new AbortController()
+    pending.current = request
+    setPageStatus('loading')
+    const query = cursor.current === undefined
+      ? ''
+      : `?cursor=${encodeURIComponent(cursor.current)}`
+    void fetch(`/api/history${query}`, { signal: request.signal })
+      .then((response) => {
+        if (!response.ok)
+          throw new Error('无法读取最近对话。')
+        return response.json() as Promise<ChatThreadPage>
+      })
+      .then(({ sessions, nextCursor, hasMore }) => {
+        if (request.signal.aborted)
+          return
+        if (hasMore && (!nextCursor || nextCursor === cursor.current))
+          throw new Error('无效的会话列表游标。')
+        cursor.current = nextCursor
+        setNextCursor(nextCursor)
+        setThreads((items) => {
+          const known = new Set(items.map(item => item.id))
+          return [
+            ...items,
+            ...sessions.filter(thread => !known.has(thread.id) && !removed.current.has(thread.id)),
+          ]
+        })
+        setPageStatus(hasMore ? 'idle' : 'done')
+      })
+      .catch(() => {
+        if (!request.signal.aborted)
+          setPageStatus('error')
+      })
+      .finally(() => {
+        if (pending.current === request)
+          pending.current = undefined
+      })
+  }, [])
+
+  useEffect(() => {
+    loadMore()
+    return () => {
+      pending.current?.abort()
+      pending.current = undefined
+    }
+  }, [loadMore])
+
+  function removeThread(id: string): void {
+    removed.current.add(id)
+    setThreads(items => items.filter(item => item.id !== id))
+  }
+
+  return {
+    threads,
+    setThreads,
+    pageStatus,
+    nextCursor,
+    loadMore,
+    removeThread,
+  }
+}
+
 function Conversation({ resizeHandle }: { resizeHandle: ReturnType<typeof useConversationSidebarSize>['handle'] }): JSX.Element {
   const catalogs = Route.useLoaderData()
   const [selectedModels, setSelectedModels] = useState<Partial<Record<CreationMode, string>>>({})
@@ -295,8 +484,12 @@ function Conversation({ resizeHandle }: { resizeHandle: ReturnType<typeof useCon
   const historyKey = `${threadId}:${activeRun?.revision ?? 0}`
   const [restoredHistory, setRestoredHistory] = useState<string>()
   const [visibleHistoryThread, setVisibleHistoryThread] = useState<string>()
-  const [threads, setThreads] = useState<ChatThread[]>([])
-  const conversationTitle = threads.find(thread => thread.id === threadId)?.title || '新对话'
+  const { threads, setThreads, pageStatus, nextCursor, loadMore, removeThread } = useThreadList()
+  const [openedTitle, setOpenedTitle] = useState<{ id: string, title: string }>()
+  const conversationTitle = threads.find(thread => thread.id === threadId)?.title
+    ?? (openedTitle?.id === threadId
+      ? openedTitle.title
+      : '新对话')
   const restored = restoredHistory === historyKey
   const showingHistory = visibleHistoryThread === threadId
   const [navigationBusy, setNavigationBusy] = useState(false)
@@ -322,10 +515,11 @@ function Conversation({ resizeHandle }: { resizeHandle: ReturnType<typeof useCon
   const videoSettings = normalizeVideoSettings(videoModel, videoDraft)
   const [artifactPreview, setArtifactPreview] = useState<ArtifactPreview>()
   const artifactTrigger = useRef<HTMLButtonElement>(null)
-  const [historyMessages, setHistoryMessages] = useState<ChatMessage[]>([])
-  const [generations, setGenerations] = useState<Record<string, GenerationDetails>>({})
-  const [media, setMedia] = useState(() => new Map<string, ChatMessage>())
-  const messageViewport = useRef<HTMLDivElement>(null)
+  const { historyMessages, generations, older, olderStatus, firstItemIndex, loadOlder, resetOlder, installHistory }
+    = useConversationHistory(threadId, restored, activeThread)
+  const resetOlderRequest = useEffectEvent(resetOlder)
+  const installLatestHistory = useEffectEvent(installHistory)
+  const timeline = useRef<VirtuosoHandle>(null)
   const operating = useRef(false)
   const editor = useEditor({
     extensions: [
@@ -361,24 +555,6 @@ function Conversation({ resizeHandle }: { resizeHandle: ReturnType<typeof useCon
     }),
   })
 
-  useEffect(() => {
-    let active = true
-    void historyRequest('GET')
-      .then(response => response.json() as Promise<ChatThread[]>)
-      .then((saved) => {
-        if (active) {
-          setThreads(items => [
-            ...items,
-            ...saved.filter(thread => !items.some(item => item.id === thread.id)),
-          ])
-        }
-      })
-      .catch(() => setError('无法读取最近对话。'))
-    return () => {
-      active = false
-    }
-  }, [])
-
   const recoverDeletedThread = useEffectEvent((id: string) => {
     if (activeThread.current === id)
       forgetThread(id)
@@ -388,15 +564,15 @@ function Conversation({ resizeHandle }: { resizeHandle: ReturnType<typeof useCon
     if (!isReady)
       return
     let active = true
-    void historyRequest('GET', threadId)
+    resetOlderRequest()
+    void historyRequest('GET', threadId, undefined, {})
       .then(response => response.json() as Promise<ConversationHistory>)
-      .then(({ messages, mode, generations }) => {
+      .then(({ messages, mode, generations, before, title }) => {
         if (active) {
           if (messages.length > 0)
             publishThread(threadId)
-          setMedia(new Map(messages.filter(message => message.image || message.video).map(message => [message.id, message])))
-          setHistoryMessages(messages)
-          setGenerations(generations ?? {})
+          installLatestHistory({ messages, generations, before }, threadId)
+          setOpenedTitle({ id: threadId, title: title ?? '新对话' })
           setSavedMode(mode)
           setDraftMode(runs.current.get(threadId)?.mode ?? 'agent')
           setVisibleHistoryThread(threadId)
@@ -417,28 +593,23 @@ function Conversation({ resizeHandle }: { resizeHandle: ReturnType<typeof useCon
   }, [historyKey, isReady, threadId])
 
   const messages = showingHistory
-    ? (activeRun?.messages ?? historyMessages).filter(message => message.role === 'user' || message.role === 'assistant')
+    ? [
+        ...historyMessages,
+        ...(activeRun?.messages ?? []).filter(message => message.role === 'user' || message.role === 'assistant'),
+      ]
     : []
   const latest = messages.at(-1)
-  const grouped = groupGenerationMessages(historyMessages)
+  const historyById = useMemo(() => new Map(historyMessages.map(message => [message.id, message])), [historyMessages])
+  const grouped = useMemo(() => groupGenerationMessages(historyMessages), [historyMessages])
+  const timelineMessages = messages.filter(message => !grouped.children.has(message.id))
   const agentAcceptsImages = catalogs.agent?.models.find(item => item.id === modelId)?.acceptsImages
   const agentImageRestricted = mode === 'agent' && !agentAcceptsImages
     && (references.length > 0 || historyMessages.some(message => message.references?.length))
   const quoteUnavailable = quoteRestriction(mode, videoModel, busy || !restored)
   const visibleGeneration = showingHistory ? activeRun?.generation : undefined
-  useEffect(() => {
-    const viewport = messageViewport.current
-    if (viewport)
-      viewport.scrollTop = viewport.scrollHeight
-  }, [
-    latest?.id,
-    latest?.content,
-    busy,
-    visibleGeneration,
-  ])
 
   async function recoverMode(): Promise<void> {
-    await historyRequest('GET', threadId)
+    await historyRequest('GET', threadId, undefined, {})
       .then(response => response.json() as Promise<ConversationHistory>)
       .then(({ mode }) => {
         if (threadId === activeThread.current)
@@ -501,7 +672,9 @@ function Conversation({ resizeHandle }: { resizeHandle: ReturnType<typeof useCon
       return [
         existing ?? {
           id,
-          title: prompt.replace(/\s+/g, ' ').slice(0, 60),
+          title: openedTitle?.id === id && historyMessages.length > 0
+            ? openedTitle.title
+            : prompt.replace(/\s+/g, ' ').slice(0, 60),
         },
         ...items.filter(item => item.id !== id),
       ]
@@ -683,8 +856,11 @@ function Conversation({ resizeHandle }: { resizeHandle: ReturnType<typeof useCon
       // Keep the runtime transport but isolate message and run state per conversation.
       const sessionAgent: AbstractAgent = agent.clone()
       sessionAgent.threadId = threadId
-      sessionAgent.setMessages(historyMessages)
-      const previousIds = new Set(historyMessages.map(message => message.id))
+      const context = older === null
+        ? historyMessages
+        : (await (await historyRequest('GET', threadId)).json() as ConversationHistory).messages
+      sessionAgent.setMessages(context)
+      const previousIds = new Set(context.map(message => message.id))
       const user = {
         id: crypto.randomUUID(),
         role: 'user',
@@ -698,19 +874,19 @@ function Conversation({ resizeHandle }: { resizeHandle: ReturnType<typeof useCon
       await historyRequest('POST', threadId, user)
       publishThread(threadId)
       clearSubmittedDraft(submittedDraft)
-      if (catalogs.agent && !historyMessages.some(message => message.role === 'user'))
+      if (catalogs.agent && !context.some(message => message.role === 'user'))
         requestTitle(threadId, user.id)
 
       const submittedUser = { ...user, documentAttachments }
       sessionAgent.addMessage(submittedUser)
       updateRun(threadId, {
         ...run,
-        messages: [...sessionAgent.messages],
+        messages: sessionAgent.messages.filter(message => !previousIds.has(message.id)),
       })
       const subscription = sessionAgent.subscribe({
         onMessagesChanged: ({ messages }) => updateRun(threadId, {
           ...run,
-          messages: [...messages],
+          messages: messages.filter(message => !previousIds.has(message.id)),
         }),
         onRunFailed: ({ error: cause }) => { error = cause.message },
         onRunErrorEvent: ({ event }) => { error = event.message },
@@ -855,7 +1031,7 @@ function Conversation({ resizeHandle }: { resizeHandle: ReturnType<typeof useCon
     manualTitles.current.delete(id)
     runs.current.delete(id)
     setConversationRuns(new Map(runs.current))
-    setThreads(items => items.filter(item => item.id !== id))
+    removeThread(id)
   }
 
   async function deleteThread(id: string): Promise<void> {
@@ -872,11 +1048,52 @@ function Conversation({ resizeHandle }: { resizeHandle: ReturnType<typeof useCon
     forgetThread(id)
   }
 
+  function renderTimelineHeader(): ReactNode {
+    if (older === null)
+      return null
+    return (
+      <div className="conversation-column timeline-status">
+        {olderStatus === 'loading'
+          ? <span role="status">正在加载更早的对话…</span>
+          : (
+              <Button variant="subtle" onClick={() => void loadOlder()}>
+                {olderStatus === 'error'
+                  ? '加载失败，重试'
+                  : '加载更早的对话'}
+              </Button>
+            )}
+      </div>
+    )
+  }
+
+  function renderTimelineFooter(): JSX.Element {
+    return (
+      <div className="conversation-column">
+        {visibleGeneration && (
+          <GenerationCard
+            prompt={visibleGeneration.input.prompt}
+            details={visibleGeneration}
+            artifacts={[]}
+            pending={activeRun?.pending}
+            error={activeRun?.error}
+            disabled={busy || !restored}
+            onEdit={() => void editGeneration(visibleGeneration)}
+            onRetry={() => void retryGeneration(visibleGeneration)}
+          />
+        )}
+        {activeRun?.mode === 'agent' && activeRun.pending && latest?.role !== 'assistant' && <p className="working" role="status">正在生成回复…</p>}
+      </div>
+    )
+  }
+
   return (
     <>
       <ConversationSidebar
         resizeHandle={resizeHandle}
         threads={threads}
+        pageStatus={pageStatus}
+        nextCursor={nextCursor}
+        onLoadMore={loadMore}
         current={threadId}
         title={conversationTitle}
         busy={navigationBusy}
@@ -890,115 +1107,116 @@ function Conversation({ resizeHandle }: { resizeHandle: ReturnType<typeof useCon
         <header className="desktop-conversation-bar">
           <ConversationTitle title={conversationTitle} />
         </header>
-        <ScrollArea
+        <section
           className="timeline"
           inert={!!artifactPreview}
-          classNames={{ viewport: 'timeline-viewport' }}
-          type="auto"
-          scrollbarSize={6}
-          scrollbars="y"
-          viewportRef={messageViewport}
-          viewportProps={{ 'tabIndex': 0, 'role': 'region', 'aria-label': '对话记录' }}
+          aria-label="对话记录"
+          tabIndex={0}
           data-empty={restored && messages.length === 0 && !visibleGeneration
             ? true
             : undefined}
         >
-          <div className="conversation-column timeline-content">
-            {!showingHistory && !error && <div className="loading">正在载入对话…</div>}
-            {messages.map((message) => {
-              if (grouped.children.has(message.id))
-                return null
-              const artifacts = grouped.groups.get(message.id)
-              if (artifacts && message.role === 'user' && typeof message.content === 'string') {
-                const generation = Object.hasOwn(generations, message.id)
-                  ? generations[message.id]
-                  : undefined
-                return (
-                  <GenerationCard
-                    key={message.id}
-                    prompt={message.content}
-                    details={generation}
-                    artifacts={artifacts}
-                    disabled={busy || !restored}
-                    onPreview={(preview, trigger) => {
-                      artifactTrigger.current = trigger
-                      setArtifactPreview(preview)
-                    }}
-                    onQuote={quoteImage}
-                    quoteUnavailable={quoteUnavailable}
-                    onEdit={generation && (() => void editGeneration(generation))}
-                    onRetry={generation && (() => void retryGeneration(generation))}
-                  />
-                )
-              }
-              const { image, video } = media.get(message.id) ?? {}
-              return (
-                <article
-                  key={message.id}
-                  className={`message ${message.role}`}
-                  aria-label={message.role === 'user'
-                    ? '你'
-                    : '回复'}
-                >
-                  {message.role === 'assistant' && (video
-                    ? <video className="generated-media" src={`/api/videos?file=${encodeURIComponent(video)}`} aria-label="生成的视频" controls playsInline preload="metadata" />
-                    : image
-                      ? (
-                          <img
-                            className="generated-media"
-                            src={`/api/images?file=${encodeURIComponent(image)}`}
-                            alt="生成的图片"
-                            onLoad={() => {
-                              const viewport = messageViewport.current
-                              if (viewport && latest?.id === message.id)
-                                viewport.scrollTop = viewport.scrollHeight
-                            }}
-                          />
-                        )
-                      : <Streamdown isAnimating={activeRun?.mode === 'agent' && activeRun.pending && latest?.id === message.id}>{message.content ?? ''}</Streamdown>)}
-                  {message.role === 'user' && (
-                    <div className="user-message">
-                      <UserMessageContent message={message} />
-                      {typeof message.content === 'string' && message.content && (
-                        <CopyButton value={message.content}>
-                          {({ copied, copy }) => (
-                            <Tooltip
-                              label={copied ? '已复制' : '复制'}
-                            >
-                              <ActionIcon
-                                aria-label={copied ? '已复制' : '复制消息'}
-                                className="message-copy"
-                                size={24}
-                                variant="subtle"
-                                color="gray"
-                                onClick={copy}
-                              >
-                                <ComposerIcon name={copied ? 'check' : 'copy'} size={14} />
-                              </ActionIcon>
-                            </Tooltip>
-                          )}
-                        </CopyButton>
-                      )}
+          {showingHistory && (
+            <Virtuoso
+              key={threadId}
+              ref={timeline}
+              className="timeline-viewport"
+              style={{ height: '100%' }}
+              data={timelineMessages}
+              computeItemKey={(_, message) => message.id}
+              firstItemIndex={firstItemIndex}
+              initialTopMostItemIndex={{ index: 'LAST', align: 'end' }}
+              followOutput
+              totalListHeightChanged={() => timeline.current?.autoscrollToBottom()}
+              startReached={() => {
+                if (olderStatus === 'idle')
+                  void loadOlder()
+              }}
+              components={timelineComponents}
+              context={{
+                header: renderTimelineHeader(),
+                footer: renderTimelineFooter(),
+              }}
+              itemContent={(_, message) => {
+                const artifacts = grouped.groups.get(message.id)
+                if (artifacts && message.role === 'user' && typeof message.content === 'string') {
+                  const generation = Object.hasOwn(generations, message.id)
+                    ? generations[message.id]
+                    : undefined
+                  return (
+                    <div className="conversation-column timeline-item">
+                      <GenerationCard
+                        key={message.id}
+                        prompt={message.content}
+                        details={generation}
+                        artifacts={artifacts}
+                        disabled={busy || !restored}
+                        onPreview={(preview, trigger) => {
+                          artifactTrigger.current = trigger
+                          setArtifactPreview(preview)
+                        }}
+                        onQuote={quoteImage}
+                        quoteUnavailable={quoteUnavailable}
+                        onEdit={generation && (() => void editGeneration(generation))}
+                        onRetry={generation && (() => void retryGeneration(generation))}
+                      />
                     </div>
-                  )}
-                </article>
-              )
-            })}
-            {visibleGeneration && (
-              <GenerationCard
-                prompt={visibleGeneration.input.prompt}
-                details={visibleGeneration}
-                artifacts={[]}
-                pending={activeRun?.pending}
-                error={activeRun?.error}
-                disabled={busy || !restored}
-                onEdit={() => void editGeneration(visibleGeneration)}
-                onRetry={() => void retryGeneration(visibleGeneration)}
-              />
-            )}
-            {activeRun?.mode === 'agent' && activeRun.pending && latest?.role !== 'assistant' && <p className="working" role="status">正在生成回复…</p>}
-          </div>
-        </ScrollArea>
+                  )
+                }
+                const { image, video } = historyById.get(message.id) ?? {}
+                return (
+                  <div className="conversation-column timeline-item">
+                    <article
+                      key={message.id}
+                      className={`message ${message.role}`}
+                      aria-label={message.role === 'user'
+                        ? '你'
+                        : '回复'}
+                    >
+                      {message.role === 'assistant' && (video
+                        ? <video className="generated-media" src={`/api/videos?file=${encodeURIComponent(video)}`} aria-label="生成的视频" controls playsInline preload="metadata" />
+                        : image
+                          ? (
+                              <img
+                                className="generated-media"
+                                src={`/api/images?file=${encodeURIComponent(image)}`}
+                                alt="生成的图片"
+                              />
+                            )
+                          : <Streamdown isAnimating={activeRun?.mode === 'agent' && activeRun.pending && latest?.id === message.id}>{message.content ?? ''}</Streamdown>)}
+                      {message.role === 'user' && (
+                        <div className="user-message">
+                          <UserMessageContent message={message} />
+                          {typeof message.content === 'string' && message.content && (
+                            <CopyButton value={message.content}>
+                              {({ copied, copy }) => (
+                                <Tooltip
+                                  label={copied ? '已复制' : '复制'}
+                                >
+                                  <ActionIcon
+                                    aria-label={copied ? '已复制' : '复制消息'}
+                                    className="message-copy"
+                                    size={24}
+                                    variant="subtle"
+                                    color="gray"
+                                    onClick={copy}
+                                  >
+                                    <ComposerIcon name={copied ? 'check' : 'copy'} size={14} />
+                                  </ActionIcon>
+                                </Tooltip>
+                              )}
+                            </CopyButton>
+                          )}
+                        </div>
+                      )}
+                    </article>
+                  </div>
+                )
+              }}
+            />
+          )}
+          {!showingHistory && !error && <div className="conversation-column loading">正在载入对话…</div>}
+        </section>
         <div className="conversation-column composer-wrap" inert={!!artifactPreview}>
           {(error || (!visibleGeneration && activeRun?.error)) && <p className="error" role="alert">{error || activeRun?.error}</p>}
           <form

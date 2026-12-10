@@ -3,7 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { validReferencePositions } from '../generation-record'
 import { summarizeTitle } from '../server/agent'
 import { resolveDocumentAttachments } from '../server/documents'
-import { claimSessionMode, deleteThread, isDeletedThread, isGenerationMode, readGenerations, readHistory, readSessionMode, readThreads, readTitlePrompt, renameThread, saveAutomaticTitle, saveMessage, switchSessionMode } from '../server/history'
+import { claimSessionMode, deleteThread, isDeletedThread, isGenerationMode, parseThreadCursor, readGenerations, readHistory, readHistoryPage, readSessionMode, readThreadPage, readThreadTitle, readTitlePrompt, renameThread, saveAutomaticTitle, saveMessage, switchSessionMode } from '../server/history'
 import { removeThreadMedia, resolveReferences } from '../server/media'
 
 async function messageReferences(threadId: string, message: {
@@ -44,16 +44,37 @@ export const Route = createFileRoute('/api/history')({
   server: {
     handlers: {
       GET: ({ request }) => {
-        const threadId = new URL(request.url).searchParams.get('sessionId')
+        const params = new URL(request.url).searchParams
+        const threadId = params.get('sessionId')
+        if (threadId === null) {
+          const token = params.get('cursor')
+          const cursor = token === null
+            ? undefined
+            : parseThreadCursor(token)
+          if (token !== null && !cursor)
+            return Response.json({ error: '无效的会话列表游标。' }, { status: 400 })
+          return Response.json(readThreadPage(cursor))
+        }
         if (threadId && isDeletedThread(threadId))
           return Response.json({ error: '此对话已删除。' }, { status: 410 })
-        return Response.json(threadId === null
-          ? readThreads()
-          : {
-              messages: readHistory(threadId),
-              generations: readGenerations(threadId),
-              mode: readSessionMode(threadId),
-            })
+        if (params.has('page')) {
+          const before = params.get('before')
+          const cursor = before === null
+            ? undefined
+            : Number(before)
+          if (cursor !== undefined && (!Number.isSafeInteger(cursor) || cursor < 1))
+            return Response.json({ error: '无效的历史记录游标。' }, { status: 400 })
+          return Response.json({
+            ...readHistoryPage(threadId, cursor),
+            mode: readSessionMode(threadId),
+            title: readThreadTitle(threadId),
+          })
+        }
+        return Response.json({
+          messages: readHistory(threadId),
+          generations: readGenerations(threadId),
+          mode: readSessionMode(threadId),
+        })
       },
       POST: async ({ request }) => {
         const threadId = new URL(request.url).searchParams.get('sessionId')
