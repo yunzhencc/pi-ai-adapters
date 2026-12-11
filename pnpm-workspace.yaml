@@ -1,18 +1,4 @@
 minimumReleaseAgeExcludePrune: true
-trustPolicy: no-downgrade
-shellEmulator: true
-
-packages:
-  - example
-
-overrides:
-  '@ai-sdk/provider-utils@3.0.48>undici': 6.29.2
-
-allowBuilds:
-  '@scarf/scarf': false
-  esbuild: true
-  fsevents: false
-  protobufjs: true
 minimumReleaseAgeExclude:
   - '@earendil-works/pi-ai@1.9.1'
   - '@earendil-works/pi-schema@1.9.1'
@@ -40,3 +26,18 @@ minimumReleaseAgeExclude:
   - rolldown-plugin-dts@0.31.0
   - rolldown@1.5.0
   - tsdown@0.23.10
+
+trustPolicy: no-downgrade
+shellEmulator: true
+
+packages:
+  - example
+
+overrides:
+  '@ai-sdk/provider-utils@3.0.48>undici': 6.29.2
+
+allowBuilds:
+  '@scarf/scarf': false
+  esbuild: true
+  fsevents: false
+  protobufjs: true

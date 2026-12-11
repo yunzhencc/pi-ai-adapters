@@ -1,6 +1,6 @@
 import type { AbstractAgent } from '@ag-ui/client'
-import type { ChatMessage, GenerationDetails } from '@/shared/api'
 import type { CreationMode } from './creation-mode'
+import type { ChatMessage, GenerationDetails } from '@/shared/api'
 
 export interface ConversationRun {
   mode: CreationMode

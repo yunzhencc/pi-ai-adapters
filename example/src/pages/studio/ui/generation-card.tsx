@@ -1,6 +1,6 @@
 import type { CSSProperties, JSX } from 'react'
-import type { GenerationDetails } from '@/shared/api'
 import type { ArtifactPreview, GenerationArtifact } from '../model/generation-presentation'
+import type { GenerationDetails } from '@/shared/api'
 import { ActionIcon, Group, Tooltip } from '@mantine/core'
 import { cn } from 'cn'
 import { useEffect, useId, useRef, useState } from 'react'

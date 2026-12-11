@@ -1,5 +1,5 @@
-import type { ChatMessage } from '@/shared/api'
 import type { GenerationArtifact } from './generation-presentation'
+import type { ChatMessage } from '@/shared/api'
 
 export function groupGenerationMessages(messages: readonly ChatMessage[]): {
   groups: Map<string, GenerationArtifact[]>
