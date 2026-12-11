@@ -4,6 +4,9 @@
     "jsx": "react-jsx",
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "paths": {
+      "@/*": ["./src/*"]
+    },
     "types": ["node", "vite/client"],
     "allowImportingTsExtensions": true,
     "strict": true,

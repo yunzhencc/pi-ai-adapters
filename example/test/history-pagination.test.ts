@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { it, vi } from 'vitest'
-import { readHistory, readHistoryPage, saveMediaExchange, saveMessage } from '../example/src/server/history'
+import { readHistory, readHistoryPage, saveMediaExchange, saveMessage } from '../src/server/history'
 
 it('pages newest history first without splitting generated artifacts or mixing sessions', () => {
   const directory = mkdtempSync(join(tmpdir(), 'example-history-pages-'))

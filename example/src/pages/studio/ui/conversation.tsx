@@ -1,5 +1,5 @@
 import type { JSX } from 'react'
-import type { StudioCatalogs } from '../../../shared/api'
+import type { StudioCatalogs } from '@/shared/api'
 import type { useConversationSidebarSize } from '../model/use-conversation-sidebar-size'
 import { useStudioConversation } from '../model/use-studio-conversation'
 import { ArtifactDetail } from './artifact-detail'

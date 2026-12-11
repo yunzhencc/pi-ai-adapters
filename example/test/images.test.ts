@@ -1,4 +1,4 @@
-import type { ImageSettings } from '../example/src/shared/model'
+import type { ImageSettings } from '../src/shared/model'
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 
@@ -6,9 +6,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { it, vi } from 'vitest'
-import { readGenerations, readHistory } from '../example/src/server/history'
-import { generateMedia, serveMedia } from '../example/src/server/media'
-import { imageCapabilities, normalizeImageSettings } from '../example/src/shared/model'
+import { readGenerations, readHistory } from '../src/server/history'
+import { generateMedia, serveMedia } from '../src/server/media'
+import { imageCapabilities, normalizeImageSettings } from '../src/shared/model'
 
 const { generateImages, generateSeedream } = vi.hoisted(() => ({
   generateImages: vi.fn(),
@@ -170,8 +170,8 @@ it('submits a Kling series once and replays all images from the saved settings',
   vi.stubEnv('CHAT_DB_PATH', join(dir, 'chat.sqlite'))
   vi.stubEnv('QINIU_API_KEY', 'test-key')
   vi.resetModules()
-  const { readGenerations, readHistory } = await import('../example/src/server/history')
-  const { generateMedia, serveMedia } = await import('../example/src/server/media')
+  const { readGenerations, readHistory } = await import('../src/server/history')
+  const { generateMedia, serveMedia } = await import('../src/server/media')
   generateImages.mockClear()
   const request = (sessionId: string, settings: ImageSettings) => new Request(`http://localhost/api/images?sessionId=${sessionId}`, {
     method: 'POST',

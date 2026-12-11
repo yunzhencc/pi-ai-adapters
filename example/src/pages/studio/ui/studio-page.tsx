@@ -1,5 +1,5 @@
 import type { CSSProperties, JSX } from 'react'
-import type { StudioCatalogs } from '../../../shared/api'
+import type { StudioCatalogs } from '@/shared/api'
 import { CopilotKitProvider } from '@copilotkit/react-core/v2'
 import { Loader } from '@mantine/core'
 import { useMergedRef } from '@mantine/hooks'

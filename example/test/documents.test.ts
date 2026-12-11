@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, it, vi } from 'vitest'
-import { readDocument, resolveDocumentAttachments, uploadDocument } from '../example/src/server/documents'
-import { deleteThread, readHistory, saveMessage } from '../example/src/server/history'
+import { readDocument, resolveDocumentAttachments, uploadDocument } from '../src/server/documents'
+import { deleteThread, readHistory, saveMessage } from '../src/server/history'
 
 let directory: string
 

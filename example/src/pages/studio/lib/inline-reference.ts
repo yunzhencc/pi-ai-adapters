@@ -1,9 +1,9 @@
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import type { Editor, JSONContent } from '@tiptap/react'
-import type { DocumentAttachment, DocumentPosition, GenerationInput, ReferencePosition } from '../../../shared/api'
+import type { DocumentAttachment, DocumentPosition, GenerationInput, ReferencePosition } from '@/shared/api'
 import { NodeSelection, Plugin, TextSelection } from '@tiptap/pm/state'
 import { Node } from '@tiptap/react'
-import { validReferencePositions } from '../../../shared/api'
+import { validReferencePositions } from '@/shared/api'
 
 const name = 'imageReference'
 const documentName = 'documentReference'

@@ -2,7 +2,7 @@ import type { JSX, ReactNode } from 'react'
 import { ColorSchemeScript, createTheme, mantineHtmlProps, MantineProvider, Tooltip } from '@mantine/core'
 import mantineStyles from '@mantine/core/styles.css?url'
 import { createRootRoute, HeadContent, Scripts } from '@tanstack/react-router'
-import styles from '../styles.css?url'
+import styles from '@/styles.css?url'
 
 const theme = createTheme({
   components: {

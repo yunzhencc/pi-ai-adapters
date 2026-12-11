@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { it } from 'vitest'
-import * as history from '../example/src/server/history'
+import * as history from '../src/server/history'
 
 it('only the first user message can set a persistent title', () => {
   const dir = mkdtempSync(join(tmpdir(), 'chat-title-'))

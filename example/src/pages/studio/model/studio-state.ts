@@ -1,6 +1,6 @@
 import type { Editor } from '@tiptap/react'
-import type { ChatMessage, ChatThread, GenerationDetails } from '../../../shared/api'
-import type { ImageCapabilities, ImageSettings, VideoModelId, VideoSettings } from '../../../shared/model'
+import type { ChatMessage, ChatThread, GenerationDetails } from '@/shared/api'
+import type { ImageCapabilities, ImageSettings, VideoModelId, VideoSettings } from '@/shared/model'
 import type { ConversationRun } from './conversation-run'
 import type { CreationMode } from './creation-mode'
 import type { ArtifactPreview } from './generation-presentation'

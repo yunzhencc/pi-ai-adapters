@@ -1,4 +1,4 @@
-import type { SessionMode } from '../../../shared/api'
+import type { SessionMode } from '@/shared/api'
 
 export const modeKeys = ['agent', 'video', 'image'] as const
 export const generationModes = ['video', 'image'] as const

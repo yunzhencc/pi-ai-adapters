@@ -1,10 +1,10 @@
-import type { ConversationHistory, DocumentPosition } from '../shared/api'
+import type { ConversationHistory, DocumentPosition } from '@/shared/api'
 import { createFileRoute } from '@tanstack/react-router'
-import { summarizeTitle } from '../server/agent'
-import { resolveDocumentAttachments } from '../server/documents'
-import { claimSessionMode, deleteThread, isDeletedThread, isGenerationMode, parseThreadCursor, readGenerations, readHistory, readHistoryPage, readSessionMode, readThreadPage, readThreadTitle, readTitlePrompt, renameThread, saveAutomaticTitle, saveMessage, switchSessionMode } from '../server/history'
-import { removeThreadMedia, resolveReferences } from '../server/media'
-import { validReferencePositions } from '../shared/api'
+import { summarizeTitle } from '@/server/agent'
+import { resolveDocumentAttachments } from '@/server/documents'
+import { claimSessionMode, deleteThread, isDeletedThread, isGenerationMode, parseThreadCursor, readGenerations, readHistory, readHistoryPage, readSessionMode, readThreadPage, readThreadTitle, readTitlePrompt, renameThread, saveAutomaticTitle, saveMessage, switchSessionMode } from '@/server/history'
+import { removeThreadMedia, resolveReferences } from '@/server/media'
+import { validReferencePositions } from '@/shared/api'
 
 async function messageReferences(threadId: string, message: {
   role: string

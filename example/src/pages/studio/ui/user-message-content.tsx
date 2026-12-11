@@ -1,7 +1,7 @@
 import type { JSX, ReactNode } from 'react'
-import type { ChatMessage } from '../../../shared/api'
+import type { ChatMessage } from '@/shared/api'
 import { Fragment } from 'react'
-import { validReferencePositions } from '../../../shared/api'
+import { validReferencePositions } from '@/shared/api'
 import { AttachmentChip } from './attachment-chip'
 
 export function UserMessageContent({ message }: {

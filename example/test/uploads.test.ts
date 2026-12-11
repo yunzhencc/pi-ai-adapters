@@ -4,8 +4,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { it, vi } from 'vitest'
-import { readGenerations, readHistory, readSessionMode } from '../example/src/server/history'
-import { generateMedia, resolveReferences, serveMedia, uploadReference } from '../example/src/server/media'
+import { readGenerations, readHistory, readSessionMode } from '../src/server/history'
+import { generateMedia, resolveReferences, serveMedia, uploadReference } from '../src/server/media'
 
 const { generateImages } = vi.hoisted(() => ({
   generateImages: vi.fn(),

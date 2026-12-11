@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { uploadDocument } from '../server/documents'
-import { uploadReference } from '../server/media'
+import { uploadDocument } from '@/server/documents'
+import { uploadReference } from '@/server/media'
 
 export const Route = createFileRoute('/api/uploads')({
   server: {

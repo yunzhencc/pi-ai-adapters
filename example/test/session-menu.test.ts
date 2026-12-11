@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { it, vi } from 'vitest'
-import * as history from '../example/src/server/history'
+import * as history from '../src/server/history'
 
 it('keeps manual titles and atomically removes a conversation without resurrecting it from stale requests', () => {
   const directory = mkdtempSync(join(tmpdir(), 'session-menu-'))

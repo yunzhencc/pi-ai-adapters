@@ -1,4 +1,4 @@
-import type { GenerationInput } from '../../../shared/api'
+import type { GenerationInput } from '@/shared/api'
 import { creationModes } from '../model/creation-mode'
 
 export async function requestMedia(threadId: string, { mode, ...input }: GenerationInput): Promise<void> {

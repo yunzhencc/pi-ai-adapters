@@ -1,5 +1,5 @@
-import type { GenerationDetails, GenerationInput } from '../../../shared/api'
-import type { ImageSettings } from '../../../shared/model'
+import type { GenerationDetails, GenerationInput } from '@/shared/api'
+import type { ImageSettings } from '@/shared/model'
 
 export const imageGenerationModeLabels = {
   single: '单图',

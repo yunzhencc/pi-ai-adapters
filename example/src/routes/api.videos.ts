@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { generateMedia, serveMedia } from '../server/media'
+import { generateMedia, serveMedia } from '@/server/media'
 
 export const Route = createFileRoute('/api/videos')({
   server: {

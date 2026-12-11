@@ -1,4 +1,4 @@
-import type { ChatMessage, ConversationHistory, GenerationDetails } from '../../../shared/api'
+import type { ChatMessage, ConversationHistory, GenerationDetails } from '@/shared/api'
 import { useRef, useState } from 'react'
 import { historyRequest } from '../api/history'
 import { groupGenerationMessages } from './group-generation-messages'

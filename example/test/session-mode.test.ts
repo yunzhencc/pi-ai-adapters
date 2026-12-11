@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { it, vi } from 'vitest'
-import * as history from '../example/src/server/history'
+import * as history from '../src/server/history'
 
 it('locks the first submitted type and restores the last selected generation mode', () => {
   const directory = mkdtempSync(join(tmpdir(), 'example-session-mode-'))

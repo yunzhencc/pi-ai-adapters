@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { it } from 'vitest'
-import { generationDocument, generationPrompt, referenceNode } from '../example/src/pages/studio/lib/inline-reference'
-import { validReferencePositions } from '../example/src/shared/api'
+import { generationDocument, generationPrompt, referenceNode } from '../src/pages/studio/lib/inline-reference'
+import { validReferencePositions } from '../src/shared/api'
 
 const first = '00000000-0000-0000-0000-000000000001.png'
 const second = '00000000-0000-0000-0000-000000000002.webp'

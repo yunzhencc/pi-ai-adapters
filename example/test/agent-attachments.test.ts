@@ -4,9 +4,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { it, vi } from 'vitest'
-import { readHistory, saveMessage } from '../example/src/server/history'
-import { uploadReference } from '../example/src/server/media'
-import { messagesForPi, qiniuChatModels } from '../example/src/server/qiniu-chat'
+import { readHistory, saveMessage } from '../src/server/history'
+import { uploadReference } from '../src/server/media'
+import { messagesForPi, qiniuChatModels } from '../src/server/qiniu-chat'
 
 it('resolves persisted Agent images across turns and rejects unsupported models and cross-session files', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'agent-attachments-'))

@@ -1,8 +1,8 @@
 import type { JSX, ReactNode } from 'react'
-import type { ImageCapabilities, ImageSettings } from '../../../shared/model'
+import type { ImageCapabilities, ImageSettings } from '@/shared/model'
 import { Button, Popover, ScrollArea } from '@mantine/core'
 import { cn } from 'cn'
-import { normalizeImageSettings } from '../../../shared/model'
+import { normalizeImageSettings } from '@/shared/model'
 import { imageBackgroundLabels, imageGenerationModeLabels } from '../model/generation-presentation'
 import { ComposerModeButton, ParameterChevron } from './composer-mode-button'
 

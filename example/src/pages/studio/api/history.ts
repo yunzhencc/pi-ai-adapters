@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatThreadPage, SessionMode } from '../../../shared/api'
+import type { ChatMessage, ChatThreadPage, SessionMode } from '@/shared/api'
 
 export class HistoryError extends Error {
   constructor(readonly status: number, message: string) {

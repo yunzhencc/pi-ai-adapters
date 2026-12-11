@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { it, vi } from 'vitest'
-import { deleteThread, parseThreadCursor, readThreadPage, readThreadTitle, saveMessage } from '../example/src/server/history'
+import { deleteThread, parseThreadCursor, readThreadPage, readThreadTitle, saveMessage } from '../src/server/history'
 
 it('paginates recent conversations with a stable cursor across deleted boundaries and ties', () => {
   const directory = mkdtempSync(join(tmpdir(), 'example-thread-pages-'))

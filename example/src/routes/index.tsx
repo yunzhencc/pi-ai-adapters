@@ -1,8 +1,8 @@
 import type { JSX } from 'react'
-import type { StudioCatalogs } from '../shared/api'
+import type { StudioCatalogs } from '@/shared/api'
 import { createFileRoute } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
-import { StudioLoading, StudioPage } from '../pages/studio'
+import { StudioLoading, StudioPage } from '@/pages/studio'
 
 const getCreationModels = createServerFn({ method: 'GET' }).handler(async () => {
   const [{ agentModels }, { mediaModels }] = await Promise.all([

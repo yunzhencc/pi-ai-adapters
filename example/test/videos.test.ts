@@ -1,12 +1,12 @@
-import type { VideoSettings } from '../example/src/shared/model'
+import type { VideoSettings } from '../src/shared/model'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { it, vi } from 'vitest'
-import { readHistory, saveMediaExchange } from '../example/src/server/history'
-import { generateMedia, serveMedia } from '../example/src/server/media'
-import { normalizeVideoSettings } from '../example/src/shared/model'
+import { readHistory, saveMediaExchange } from '../src/server/history'
+import { generateMedia, serveMedia } from '../src/server/media'
+import { normalizeVideoSettings } from '../src/shared/model'
 
 const { createVideoClient, submit, waitForResult } = vi.hoisted(() => ({
   createVideoClient: vi.fn(),

@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatThread, ChatThreadPage, DocumentAttachment, GenerationDetails, SessionMode } from '../shared/api'
+import type { ChatMessage, ChatThread, ChatThreadPage, DocumentAttachment, GenerationDetails, SessionMode } from '@/shared/api'
 import { Buffer } from 'node:buffer'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'

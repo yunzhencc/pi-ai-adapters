@@ -1,7 +1,7 @@
 import type { Editor, JSONContent } from '@tiptap/react'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
-import { maxGenerationReferences, maxReferenceFileBytes } from '../../../shared/api'
+import { maxGenerationReferences, maxReferenceFileBytes } from '@/shared/api'
 import { documentReferenceNode, inlineDocuments, inlineReferences, referenceNode } from './inline-reference'
 
 export const documentFileAccept = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.markdown,.rtf'

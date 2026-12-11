@@ -1,5 +1,5 @@
 import type { BaseEvent, RunAgentInput } from '@ag-ui/core'
-import type { AgentCatalog } from '../shared/api'
+import type { AgentCatalog } from '@/shared/api'
 import process from 'node:process'
 import { AbstractAgent } from '@ag-ui/client'
 import { EventType } from '@ag-ui/core'

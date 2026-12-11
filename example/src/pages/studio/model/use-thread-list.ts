@@ -1,5 +1,5 @@
 import type { Dispatch, SetStateAction } from 'react'
-import type { ChatThread } from '../../../shared/api'
+import type { ChatThread } from '@/shared/api'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { requestThreadPage } from '../api/history'
 

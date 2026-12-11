@@ -14,6 +14,11 @@ export default defineConfig(({ mode }) => {
       process.env[name] = env[name]
   }
   return {
+    resolve: {
+      alias: {
+        '@': fileURLToPath(new URL('./src', import.meta.url)),
+      },
+    },
     optimizeDeps: {
       exclude: ['@firecrawl/anydoc'],
     },

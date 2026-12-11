@@ -1,5 +1,5 @@
 import type { HTMLAttributes, JSX } from 'react'
-import type { ChatThread } from '../../../shared/api'
+import type { ChatThread } from '@/shared/api'
 import type { SidebarState } from '../model/studio-state'
 import { ActionIcon, Button, Drawer, Menu, Modal, ScrollArea, Text } from '@mantine/core'
 import { useDisclosure, useWindowEvent } from '@mantine/hooks'

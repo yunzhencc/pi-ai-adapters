@@ -1,4 +1,4 @@
-import type { DocumentAttachment } from '../shared/api'
+import type { DocumentAttachment } from '@/shared/api'
 import { isDeletedThread, readDocumentAttachment, readSessionMode, saveUploadedDocument } from './history'
 
 export { readDocument } from './history'
