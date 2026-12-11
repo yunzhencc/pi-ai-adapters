@@ -36,7 +36,7 @@
     "typecheck": "pnpm run generate-models && tsrs --noEmit",
     "knip": "pnpm run generate-models && knip",
     "test": "pnpm run build && vitest run",
-    "ci": "pnpm run lint && pnpm run typecheck && pnpm run knip && pnpm run test",
+    "ci": "pnpm run lint && pnpm run typecheck && pnpm run knip && pnpm run test && pnpm --filter example typecheck",
     "prepack": "pnpm run build"
   },
   "knip": {
