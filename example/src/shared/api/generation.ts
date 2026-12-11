@@ -1,5 +1,4 @@
-import type { ImageSettings } from './image-settings'
-import type { VideoSettings } from './video-settings'
+import type { ImageSettings, VideoSettings } from '../model'
 
 export type GenerationInput = {
   prompt: string
@@ -45,36 +44,4 @@ export function validReferencePositions(prompt: string, references: readonly str
 export interface GenerationDetails {
   input: GenerationInput
   modelName: string
-}
-
-export interface GenerationArtifact {
-  mode: 'image' | 'video'
-  file: string
-}
-
-export interface ArtifactPreview {
-  prompt: string
-  details?: GenerationDetails
-  artifacts: readonly GenerationArtifact[]
-  index: number
-}
-
-export function artifactUrl({ mode, file }: GenerationArtifact): string {
-  return `/api/${mode}s?file=${encodeURIComponent(file)}`
-}
-
-export function generationSummary(input: GenerationInput): string {
-  const settings = input.settings
-  const ratio = settings.aspectRatio === 'auto' || settings.aspectRatio === 'adaptive'
-    ? '自适应'
-    : settings.aspectRatio
-  const count = `${settings.count}×`
-  if (input.mode === 'image')
-    return [ratio, input.settings.size, count].join(' · ')
-  return [
-    ratio,
-    input.settings.resolution,
-    `${input.settings.duration}s`,
-    count,
-  ].filter(Boolean).join(' · ')
 }

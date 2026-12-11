@@ -1,8 +1,10 @@
 import type { JSX } from 'react'
-import type { VideoModelId, VideoSettings } from '../video-settings'
-import { Button, Menu } from '@mantine/core'
-import { videoCapabilities } from '../video-settings'
-import { ParameterChoices, ParameterPopover } from './-image-parameters'
+import type { VideoModelId, VideoSettings } from '../../../shared/model'
+import { Menu } from '@mantine/core'
+import { videoCapabilities } from '../../../shared/model'
+import { ComposerModeButton, ParameterChevron } from './composer-mode-button'
+import { ComposerModeDropdown } from './composer-mode-dropdown'
+import { ParameterChoices, ParameterPopover } from './image-parameters'
 
 const modes = ['文生视频', '全能参考', '首尾帧', '视频编辑', '视频续写'] as const
 
@@ -11,13 +13,12 @@ export function VideoModeMenu({ disabled, referenceMode, onTextMode }: { disable
   return (
     <Menu position="top-start" width={166} offset={8}>
       <Menu.Target>
-        <Button type="button" variant="default" size="compact-md" className="mode video-mode-trigger" disabled={disabled} aria-label={`视频生成模式：${activeMode}`}>
+        <ComposerModeButton className="min-w-0! px-2!" classNames={{ label: 'gap-2' }} disabled={disabled} aria-label={`视频生成模式：${activeMode}`}>
           {activeMode}
-          <span className="image-parameter-chevron" aria-hidden="true" />
-        </Button>
+          <ParameterChevron />
+        </ComposerModeButton>
       </Menu.Target>
-      <Menu.Dropdown className="mode-dropdown" aria-label="视频生成模式">
-        <Menu.Label>视频生成模式</Menu.Label>
+      <ComposerModeDropdown label="视频生成模式">
         <Menu.RadioGroup value={activeMode}>
           {modes.map(mode => (
             <Menu.RadioItem
@@ -32,7 +33,7 @@ export function VideoModeMenu({ disabled, referenceMode, onTextMode }: { disable
             </Menu.RadioItem>
           ))}
         </Menu.RadioGroup>
-      </Menu.Dropdown>
+      </ComposerModeDropdown>
     </Menu>
   )
 }
@@ -68,14 +69,15 @@ export function VideoParameters({ model, settings, disabled, onChange }: {
       )}
       {capabilities.durations.length > 2
         ? (
-            <label className="video-duration">
-              <span className="image-parameter-label">视频时长</span>
-              <output>
+            <label className="grid grid-cols-[1fr_auto] items-baseline gap-x-2">
+              <span className="mb-2 px-1 py-[3px] text-[13px]/5 font-medium">视频时长</span>
+              <output className="text-[12px] text-[#bbb]">
                 {settings.duration}
                 s
               </output>
               <input
                 type="range"
+                className="col-span-full m-0 w-full cursor-pointer accent-[#e7e7e7]"
                 min={capabilities.durations[0]}
                 max={capabilities.durations.at(-1)}
                 value={settings.duration}

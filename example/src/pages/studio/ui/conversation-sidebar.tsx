@@ -1,23 +1,13 @@
 import type { HTMLAttributes, JSX } from 'react'
-import type { ChatThread } from '../server/history'
+import type { ChatThread } from '../../../shared/api'
+import type { SidebarState } from '../model/studio-state'
 import { ActionIcon, Button, Drawer, Menu, Modal, ScrollArea, Text } from '@mantine/core'
 import { useDisclosure, useWindowEvent } from '@mantine/hooks'
+import { cn } from 'cn'
 import { useCallback, useRef, useState } from 'react'
 
-interface SidebarProps {
+interface SidebarProps extends SidebarState {
   resizeHandle: HTMLAttributes<HTMLDivElement> & { 'data-dragging'?: boolean }
-  threads: ChatThread[]
-  pageStatus: 'idle' | 'loading' | 'error' | 'done'
-  nextCursor: string | null | undefined
-  onLoadMore: () => void
-  current: string
-  title: string
-  busy: boolean
-  running: ReadonlyMap<string, { mode: 'agent' | 'image' | 'video', pending: boolean }>
-  onSelect: (id: string) => void
-  onRename: (id: string, title: string) => Promise<void>
-  onDelete: (id: string) => Promise<void>
-  onNew: () => void
 }
 
 const runningLabels = {
@@ -33,7 +23,7 @@ export function ConversationTitle({ title }: { title: string }): JSX.Element {
   const label = characters.length > 20
     ? `${characters.slice(0, 19).join('')}…`
     : title
-  return <h1 className="conversation-title" title={title} aria-label={title}>{label}</h1>
+  return <h1 className="m-0 min-w-0 max-w-[20em] truncate text-sm/5 font-medium" title={title} aria-label={title}>{label}</h1>
 }
 
 export function ConversationSidebar({ resizeHandle, threads, pageStatus, nextCursor, onLoadMore, current, title, busy, running, onSelect, onRename, onDelete, onNew }: SidebarProps): JSX.Element {
@@ -117,7 +107,7 @@ export function ConversationSidebar({ resizeHandle, threads, pageStatus, nextCur
   }
 
   const brand = (
-    <span className="sidebar-brand">
+    <span className="flex items-center gap-2 text-base/5 font-bold text-[#f1f1f2]">
       <img src="/pi-logo.svg" alt="" width={16} height={16} />
       Pi Agent
     </span>
@@ -128,7 +118,8 @@ export function ConversationSidebar({ resizeHandle, threads, pageStatus, nextCur
         fullWidth
         variant="default"
         justify="flex-start"
-        className="new-chat"
+        className="h-8! rounded-lg! border-0! bg-[#ffffff0d]! px-2! text-start text-[13px]! font-normal! text-white! hover:bg-[#ffffff12]!"
+        classNames={{ section: 'data-[position=left]:me-2!' }}
         disabled={busy}
         leftSection={(
           <svg aria-hidden="true" width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeLinecap="round">
@@ -142,13 +133,13 @@ export function ConversationSidebar({ resizeHandle, threads, pageStatus, nextCur
       >
         新对话
       </Button>
-      <Text size="xs" className="thread-label">最近对话</Text>
+      <Text size="xs" className="mt-3! flex min-h-8 items-center px-2 text-xs/[18px]! font-medium text-[#fff9]!">最近对话</Text>
       <ScrollArea
-        className="thread-scroll"
+        className="min-h-0 flex-1"
         type="auto"
         scrollbarSize={6}
         scrollbars="y"
-        classNames={{ content: 'thread-scroll-content' }}
+        classNames={{ content: 'block!' }}
         viewportRef={listViewport}
         onScrollPositionChange={({ y }) => {
           const viewport = listViewport.current
@@ -156,17 +147,17 @@ export function ConversationSidebar({ resizeHandle, threads, pageStatus, nextCur
             onLoadMore()
         }}
       >
-        <nav aria-label="最近对话">
+        <nav className="grid gap-0.5" aria-label="最近对话">
           {threads.map((thread) => {
             const run = running.get(thread.id)
             return (
               <div
                 key={thread.id}
-                className="thread-row"
+                className="thread-row relative flex h-8 min-w-0 items-center gap-2 rounded-lg px-2 data-[active]:bg-[#ffffff0d] [&:is(:hover,:focus-within,[data-menu-open])]:bg-[#ffffff12]!"
                 data-active={thread.id === current || undefined}
                 data-menu-open={menuId === thread.id || undefined}
               >
-                <span className="thread-icon" aria-hidden="true">
+                <span className="grid size-[18px] flex-none place-items-center text-[#fff9]" aria-hidden="true">
                   <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.2} strokeLinecap="round" strokeLinejoin="round">
                     <path d="M14 7.6a6 6 0 0 1-8.8 5.3L2.4 14l.8-2.8A6 6 0 1 1 14 7.6Z" />
                     <path d="M5.3 7.8h.1m2.5 0h.1m2.5 0h.1" strokeWidth={1.5} />
@@ -177,7 +168,7 @@ export function ConversationSidebar({ resizeHandle, threads, pageStatus, nextCur
                       <input
                         autoFocus
                         aria-label="对话名称"
-                        className="thread-rename-input"
+                        className="h-7 min-w-0 flex-1 border-0 text-start text-[13px]/5 text-[#f1f1f2] [font-family:inherit] [font-weight:inherit] rounded-sm bg-[#19191a] px-1 outline outline-[#858589]"
                         defaultValue={editing.title}
                         onFocus={event => event.currentTarget.select()}
                         onChange={(event) => {
@@ -204,7 +195,7 @@ export function ConversationSidebar({ resizeHandle, threads, pageStatus, nextCur
                   : (
                       <button
                         type="button"
-                        className="thread-link"
+                        className="h-7 min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-start text-[13px]/5 text-[#f1f1f2] [font-family:inherit] [font-weight:inherit] before:absolute before:inset-0 before:content-[''] disabled:cursor-default"
                         aria-current={thread.id === current
                           ? 'page'
                           : undefined}
@@ -212,11 +203,11 @@ export function ConversationSidebar({ resizeHandle, threads, pageStatus, nextCur
                         onClick={() => select(thread.id)}
                         title={thread.title}
                       >
-                        <span className="thread-title">{thread.title}</span>
+                        <span className="block truncate">{thread.title}</span>
                       </button>
                     )}
-                {run?.pending && <span className="thread-running" role="status">{runningLabels[run.mode]}</span>}
-                <span className="thread-more-slot">
+                {run?.pending && <span className="flex-none rounded-[5px] bg-[#ffffff12] px-1.5 text-[11px]/[18px] text-[#d7d9dc]" role="status">{runningLabels[run.mode]}</span>}
+                <span className="thread-more-slot relative -ms-2 h-5 w-0 flex-none overflow-hidden">
                   <Menu
                     opened={menuId === thread.id}
                     onChange={open => setMenuId(previous => open
@@ -231,11 +222,14 @@ export function ConversationSidebar({ resizeHandle, threads, pageStatus, nextCur
                     zIndex={310}
                     withinPortal
                     returnFocus={!editing && !deleteTarget}
-                    classNames={{ dropdown: 'thread-dropdown', item: 'thread-menu-item' }}
+                    classNames={{
+                      dropdown: 'flex flex-col gap-0.5 border border-solid border-[#38393b]! bg-[#222324]! p-1! shadow-[0_6px_20px_#0004]!',
+                      item: 'min-h-8 rounded-lg! px-2! py-1.5! text-[13px]/5! text-[#eeede8]! [&:is(:hover,[data-hovered],:focus-visible):not(:disabled)]:bg-[#ffffff12]! disabled:opacity-45!',
+                    }}
                   >
                     <Menu.Target>
                       <ActionIcon
-                        className="thread-more"
+                        className="absolute! inset-0 h-full! text-[#dddde0]!"
                         size={16}
                         variant="subtle"
                         color="gray"
@@ -280,27 +274,27 @@ export function ConversationSidebar({ resizeHandle, threads, pageStatus, nextCur
             )
           })}
         </nav>
-        {pageStatus === 'idle' && <div key={nextCursor} ref={watchListEnd} className="thread-page-end" aria-hidden="true" />}
-        {pageStatus === 'loading' && <Text size="xs" className="thread-page-status" role="status">正在加载对话…</Text>}
+        {pageStatus === 'idle' && <div key={nextCursor} ref={watchListEnd} className="h-px" aria-hidden="true" />}
+        {pageStatus === 'loading' && <Text size="xs" className="p-2" role="status">正在加载对话…</Text>}
         {pageStatus === 'error' && <Button size="compact-xs" variant="subtle" onClick={onLoadMore}>加载失败，重试</Button>}
       </ScrollArea>
-      {error && !deleteTarget && <p className="thread-error" role="alert">{error}</p>}
+      {error && !deleteTarget && <p className="my-2 text-[13px] text-[#ffa8a8]" role="alert">{error}</p>}
     </>
   )
   return (
     <>
-      <aside id="conversation-sidebar" className="conversation-sidebar" aria-label="会话栏">
+      <aside id="conversation-sidebar" className="relative flex min-h-0 flex-col bg-[#121212] px-3 pb-3.5 [border-inline-end:1px_solid_#ffffff14] [@media(max-width:540px)]:hidden" aria-label="会话栏">
         <div
           {...resizeHandle}
           aria-label="调整侧栏宽度"
           aria-controls="conversation-sidebar"
-          className="conversation-sidebar-resize"
+          className="conversation-sidebar-resize absolute inset-y-0 -right-1 z-2 w-2 cursor-col-resize touch-none outline-none select-none"
         />
-        {resizeHandle['data-dragging'] && <div aria-hidden="true" className="conversation-sidebar-resize-overlay" />}
-        <div className="sidebar-header">{brand}</div>
+        {resizeHandle['data-dragging'] && <div aria-hidden="true" className="fixed inset-0 z-1000 cursor-col-resize touch-none select-none" />}
+        <div className="flex min-h-16! shrink-0 items-center ps-[22px]! -mx-3">{brand}</div>
         {!opened && menu}
       </aside>
-      <div className="mobile-conversation-bar">
+      <div className="absolute inset-x-0 top-0 z-2 hidden h-16 items-center gap-3 px-5 [@media(max-width:540px)]:flex">
         <ActionIcon size={32} aria-label="打开会话栏" variant="default" onClick={open}>
           <svg aria-hidden="true" width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
             <rect x="3" y="3" width="18" height="18" rx="2" />
@@ -319,7 +313,11 @@ export function ConversationSidebar({ resizeHandle, threads, pageStatus, nextCur
           closeOnEscape={!menuId && !editing && !deleteTarget}
           title={brand}
           size="min(240px, calc(100vw - 48px))"
-          classNames={{ header: 'sidebar-header', content: 'sidebar-drawer-content', body: 'sidebar-drawer' }}
+          classNames={{
+            header: cn('flex min-h-16! shrink-0 items-center ps-[22px]!', 'bg-[#121212]!'),
+            content: 'bg-[#121212]! [border-inline-end:1px_solid_#ffffff14]',
+            body: 'flex h-[calc(100dvh-64px)] flex-col px-3!',
+          }}
         >
           {menu}
         </Drawer>
@@ -335,15 +333,15 @@ export function ConversationSidebar({ resizeHandle, threads, pageStatus, nextCur
         closeOnClickOutside={!deleting}
         zIndex={320}
         radius="md"
-        classNames={{ content: 'thread-delete-dialog', header: 'thread-delete-header' }}
+        classNames={{ content: 'bg-[#242526]!', header: 'bg-[#242526]!' }}
       >
-        <p className="thread-delete-description">
+        <p className="m-0 wrap-anywhere text-sm text-[#dddde0]">
           确定删除“
           {deleteTarget?.title}
           ”？删除后无法恢复。
         </p>
-        {error && deleteTarget && <p className="thread-error" role="alert">{error}</p>}
-        <div className="thread-delete-actions">
+        {error && deleteTarget && <p className="my-2 text-[13px] text-[#ffa8a8]" role="alert">{error}</p>}
+        <div className="mt-6 flex justify-end gap-2">
           <Button variant="subtle" color="gray" disabled={deleting} onClick={cancelDelete}>取消</Button>
           <Button
             color="red"

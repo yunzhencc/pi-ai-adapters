@@ -1,10 +1,9 @@
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import type { Editor, JSONContent } from '@tiptap/react'
-import type { GenerationInput, ReferencePosition } from './generation-record'
-import type { DocumentAttachment, DocumentPosition } from './server/history'
+import type { DocumentAttachment, DocumentPosition, GenerationInput, ReferencePosition } from '../../../shared/api'
 import { NodeSelection, Plugin, TextSelection } from '@tiptap/pm/state'
 import { Node } from '@tiptap/react'
-import { validReferencePositions } from './generation-record'
+import { validReferencePositions } from '../../../shared/api'
 
 const name = 'imageReference'
 const documentName = 'documentReference'
@@ -94,7 +93,7 @@ export const InlineDocument = Node.create({
     return [
       'span',
       {
-        'class': 'inline-document-reference',
+        'class': 'inline-document-reference attachment-chip editable-attachment mx-0.5 mb-1 max-w-[min(calc(100%_-_4px),280px)] gap-[5px] bg-transparent px-1.5 align-middle',
         'contenteditable': 'false',
         'data-document-id': node.attrs.id,
         'data-document-name': label,
@@ -103,11 +102,11 @@ export const InlineDocument = Node.create({
       },
       [
         'span',
-        { 'class': 'document-reference-icon', 'aria-hidden': 'true' },
+        { 'class': 'document-reference-icon box-border h-3 flex-[0_0_11px] rounded-[2px] border border-solid border-current', 'aria-hidden': 'true' },
       ],
       [
         'span',
-        { class: 'document-reference-name' },
+        { class: 'document-reference-name min-w-0 truncate' },
         label,
       ],
     ]
@@ -268,7 +267,7 @@ export const InlineReference = Node.create({
     return [
       'span',
       {
-        'class': 'inline-image-reference',
+        'class': 'inline-image-reference attachment-chip editable-attachment mx-0.5 mb-1 gap-[5px] bg-[#202123] pr-[5px] pl-[3px] align-middle data-[preview-open=true]:border-[#0da7d5]',
         'data-reference-file': file,
         'contenteditable': 'false',
         'aria-label': label,
@@ -276,6 +275,7 @@ export const InlineReference = Node.create({
       [
         'img',
         {
+          class: 'block size-4 rounded-sm object-cover',
           src: `/api/images?file=${encodeURIComponent(file)}&variant=chip`,
           alt: '',
           decoding: 'async',

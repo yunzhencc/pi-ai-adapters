@@ -20,16 +20,16 @@ function imageUrls(value: unknown): string[] {
   })
 }
 
-type QueueImagesConfig = Omit<ImageQueueWaitOptions, 'signal'> & Pick<ImageQueueOptions, 'mediaOrigins' | 'allowMediaUrl'> & {
-  authorization: 'Bearer' | 'Key'
+type QueueImagesConfig<Request> = Omit<ImageQueueWaitOptions, 'signal'> & Pick<ImageQueueOptions, 'mediaOrigins' | 'allowMediaUrl'> & {
+  authorization: 'Bearer' | 'Key' | ((modelId: string) => 'Bearer' | 'Key')
   usage?: (response: unknown, model: ImageModel<ImageApi>, headers: Headers | undefined) => ImageUsage | undefined
-  payload: (input: QueueImageInput, options: ImagesOptions | undefined, model: ImageModel<ImageApi>) => Record<string, unknown>
+  payload: (input: QueueImageInput, options: ImagesOptions | undefined, model: ImageModel<ImageApi>, request: Request) => Record<string, unknown>
   routes?: (modelId: string, edit: boolean) => { route: string, requestRoute: string } | undefined
 }
 
-export function queuedImages(config: QueueImagesConfig): (
+export function queuedImages<Request extends ImageGenerationRequest = ImageGenerationRequest>(config: QueueImagesConfig<Request>): (
   model: ImageModel<ImageApi>,
-  input: ImageGenerationRequest,
+  input: Request,
   options?: ImagesOptions,
 ) => Promise<ImageGenerationResult> {
   return async (model, request, options) => {
@@ -46,7 +46,7 @@ export function queuedImages(config: QueueImagesConfig): (
         prompt: request.prompt,
         references: imageReferences(request),
       }
-      const payload = config.payload(input, options, model)
+      const payload = config.payload(input, options, model, request)
       if (!options?.apiKey?.trim())
         throw new Error('Image queue API key is required')
       const headers = new Headers()
@@ -54,7 +54,10 @@ export function queuedImages(config: QueueImagesConfig): (
         if (value !== null)
           headers.set(name, value)
       }
-      headers.set('authorization', `${config.authorization} ${options.apiKey.trim()}`)
+      const authorization = typeof config.authorization === 'function'
+        ? config.authorization(model.id)
+        : config.authorization
+      headers.set('authorization', `${authorization} ${options.apiKey.trim()}`)
       const onResponse = options.onResponse
       let resultHeaders: Headers | undefined
       const queue = createImageQueueClient({

@@ -1,7 +1,7 @@
 import type { Editor, JSONContent } from '@tiptap/react'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
-import { maxGenerationReferences, maxReferenceFileBytes } from './generation-record'
+import { maxGenerationReferences, maxReferenceFileBytes } from '../../../shared/api'
 import { documentReferenceNode, inlineDocuments, inlineReferences, referenceNode } from './inline-reference'
 
 export const documentFileAccept = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.markdown,.rtf'
@@ -45,7 +45,7 @@ export async function uploadReferences(editor: Editor, files: File[], threadId: 
   const key = new PluginKey<DecorationSet>('referenceUpload')
   const marker = document.createElement('button')
   marker.type = 'button'
-  marker.className = 'inline-image-reference'
+  marker.className = 'inline-image-reference attachment-chip mx-0.5 mb-1 gap-[5px] bg-[#202123] pr-[5px] pl-[3px] align-middle'
   marker.textContent = '上传中 ×'
   marker.title = '取消上传'
   marker.setAttribute('aria-label', '取消上传附件')

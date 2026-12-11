@@ -4,7 +4,7 @@ import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { it } from 'vitest'
-import { generationPrompt, InlineReference, referenceNode } from '../src/inline-reference'
+import { generationPrompt, InlineReference, referenceNode } from '../src/pages/studio/lib/inline-reference'
 
 const first = '00000000-0000-0000-0000-000000000001.png'
 const second = '00000000-0000-0000-0000-000000000002.webp'

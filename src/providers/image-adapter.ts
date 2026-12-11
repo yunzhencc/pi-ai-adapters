@@ -10,8 +10,8 @@ export interface GenerateImagesRequest extends ImageGenerationRequest {
   aspectRatio?: string
 }
 
-export interface ImageGenerationClient {
-  generateImages: (request: GenerateImagesRequest, options?: ImagesOptions) => Promise<ImageGenerationResult>
+export interface ImageGenerationClient<Request extends GenerateImagesRequest = GenerateImagesRequest> {
+  generateImages: (request: Request, options?: ImagesOptions) => Promise<ImageGenerationResult>
 }
 
 export interface ImageClientCredentials {
@@ -19,22 +19,22 @@ export interface ImageClientCredentials {
   fetch?: typeof globalThis.fetch
 }
 
-type Generate = (
+type Generate<Request extends GenerateImagesRequest> = (
   model: ImageModel<ImageApi>,
-  input: ImageGenerationRequest,
+  input: ImageGenerationRequest | Request,
   options?: ImagesOptions,
 ) => Promise<ImageGenerationResult>
 
-interface ImageAdapter {
+interface ImageAdapter<Request extends GenerateImagesRequest> {
   provider: () => Provider
-  client: (credentials: ImageClientCredentials) => ImageGenerationClient
+  client: (credentials: ImageClientCredentials) => ImageGenerationClient<Request>
 }
 
-export function imageAdapter(
+export function imageAdapter<Request extends GenerateImagesRequest = GenerateImagesRequest>(
   config: Pick<CreateProviderOptions, 'id' | 'name' | 'baseUrl' | 'auth'> & { models: readonly ImageModel<ImageApi>[] },
   api: ImageApi,
-  generate: Generate,
-): ImageAdapter {
+  generate: Generate<Request>,
+): ImageAdapter<Request> {
   return {
     provider: () => createProvider({
       ...config,
@@ -45,7 +45,8 @@ export function imageAdapter(
       },
     }),
     client: ({ apiKey, fetch }) => ({
-      async generateImages({ model, size, aspectRatio, ...input }, options) {
+      async generateImages(input, options) {
+        const { model, size, aspectRatio } = input
         const selected = model === undefined
           ? config.models[0]
           : config.models.find(item => item.id === model)

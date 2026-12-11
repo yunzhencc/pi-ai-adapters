@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clampSidebarWidth } from '../example/src/use-conversation-sidebar-size'
+import { clampSidebarWidth } from '../example/src/pages/studio/model/use-conversation-sidebar-size'
 
 describe('conversation sidebar sizing', () => {
   it.each([

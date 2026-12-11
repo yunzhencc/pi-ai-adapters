@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { it } from 'vitest'
-import { agentPrompt, documentReferenceNode, referenceNode } from '../src/inline-reference'
-import { UserMessageContent } from '../src/routes/-user-message-content'
+import { agentPrompt, documentReferenceNode, referenceNode } from '../src/pages/studio/lib/inline-reference'
+import { UserMessageContent } from '../src/pages/studio/ui/user-message-content'
 
 const report = { id: '00000000-0000-0000-0000-000000000001', name: '报告.docx' }
 const budget = { id: '00000000-0000-0000-0000-000000000002', name: '预算.xlsx' }
@@ -37,7 +37,7 @@ it('places documents and images in the same bubble at their original text offset
   const html = renderToStaticMarkup(createElement(UserMessageContent, {
     message: { content: prompt, ...attachments },
   }))
-  assert.match(html, /<div class="bubble">.*报告\.docx<\/span><\/span>先看.*预算\.xlsx<\/span><\/span><span class="inline-image-reference">.*图片1<\/span><\/span>\n再看.*报告\.docx<\/span><\/span><\/div>/)
+  assert.match(html, /<div class="bubble(?: [^"]*)?">.*报告\.docx<\/span><\/span>先看.*预算\.xlsx<\/span><\/span><span class="inline-image-reference(?: [^"]*)?">.*图片1<\/span><\/span>\n再看.*报告\.docx<\/span><\/span><\/div>/)
 })
 
 it('renders older attachments at the beginning of the same message bubble', () => {
@@ -47,5 +47,5 @@ it('renders older attachments at the beginning of the same message bubble', () =
       documentAttachments: [report],
     },
   }))
-  assert.match(html, /<div class="bubble"><span class="inline-document-reference".*报告\.docx<\/span><\/span>请读旧附件<\/div>/)
+  assert.match(html, /<div class="bubble(?: [^"]*)?"><span class="inline-document-reference(?: [^"]*)?".*报告\.docx<\/span><\/span>请读旧附件<\/div>/)
 })

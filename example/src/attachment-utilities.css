@@ -1,0 +1,16 @@
+@utility attachment-chip {
+  @apply inline-flex box-border h-6 items-center rounded-[7px] border border-solid border-[#56585b] py-px leading-none whitespace-nowrap;
+}
+
+.editable-attachment[draggable="true"] {
+  cursor: grab;
+}
+
+.editable-attachment[draggable="true"]:active {
+  cursor: grabbing;
+}
+
+.editable-attachment.ProseMirror-selectednode {
+  outline: 1px solid #d0d2d5 !important;
+  outline-offset: 1px !important;
+}

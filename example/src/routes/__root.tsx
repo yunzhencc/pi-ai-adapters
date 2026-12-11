@@ -7,7 +7,9 @@ import styles from '../styles.css?url'
 const theme = createTheme({
   components: {
     Tooltip: Tooltip.extend({
-      classNames: { tooltip: 'app-tooltip' },
+      classNames: {
+        tooltip: 'text-xs/[18px]! text-white! [&:not(.inline-reference-preview)]:rounded-lg! [&:not(.inline-reference-preview)]:bg-black! [&:not(.inline-reference-preview)]:px-2! [&:not(.inline-reference-preview)]:py-1!',
+      },
       defaultProps: {
         position: 'top',
         withArrow: false,

@@ -1,7 +1,8 @@
 import type { JSX, ReactNode } from 'react'
-import type { ChatMessage } from '../server/history'
+import type { ChatMessage } from '../../../shared/api'
 import { Fragment } from 'react'
-import { validReferencePositions } from '../generation-record'
+import { validReferencePositions } from '../../../shared/api'
+import { AttachmentChip } from './attachment-chip'
 
 export function UserMessageContent({ message }: {
   message: Pick<ChatMessage, 'documentAttachments' | 'documentPositions' | 'references' | 'referencePositions'> & { content?: unknown }
@@ -20,12 +21,7 @@ export function UserMessageContent({ message }: {
     tags.push({
       offset,
       length: 0,
-      content: (
-        <span className="inline-document-reference" title={document.name}>
-          <span className="document-reference-icon" aria-hidden="true" />
-          <span className="document-reference-name">{document.name}</span>
-        </span>
-      ),
+      content: <AttachmentChip kind="document" name={document.name} />,
     })
   }
   const references = message.references ?? []
@@ -36,19 +32,14 @@ export function UserMessageContent({ message }: {
       tags.push({
         offset,
         length: label.length,
-        content: (
-          <span className="inline-image-reference">
-            <img src={`/api/images?file=${encodeURIComponent(file!)}&variant=chip`} alt="" decoding="async" />
-            <span>{label}</span>
-          </span>
-        ),
+        content: <AttachmentChip kind="image" file={file!} label={label} />,
       })
     }
   }
   tags.sort((a, b) => a.offset - b.offset || a.length - b.length)
   let cursor = 0
   return (
-    <div className="bubble">
+    <div className="bubble max-w-full rounded-2xl bg-[#202020] px-3 py-2 leading-6 wrap-anywhere whitespace-pre-wrap [@media(max-width:540px)]:min-w-0">
       {tags.map(({ offset, length, content }, index) => {
         const before = offset >= cursor
           ? text.slice(cursor, offset)

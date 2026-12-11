@@ -1,6 +1,6 @@
 import { createModels } from '@earendil-works/pi-ai'
 import { describe, expect, it, vi } from 'vitest'
-import { createVolcengineImageProvider, createVolcengineLayerClient } from '../src/index.js'
+import { createVolcengineImageClient, createVolcengineImageProvider, createVolcengineLayerClient } from '../src/index.js'
 
 const base = { z_index: 0, url: 'https://media.example/base.png' }
 const layer = {
@@ -28,6 +28,41 @@ const layer = {
   },
 }
 const reference = 'https://media.example/input.png'
+
+it.each(['ark', 'modelink'] as const)('forwards the Seedream 5.5 background to %s only when selected', async (target) => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => Response.json({
+    data: [
+      { b64_json: 'AA==', output_format: 'png', background: 'transparent' },
+    ],
+  }))
+  const client = createVolcengineImageClient({ target, apiKey: 'test-key', fetch })
+  for (const background of [
+    undefined,
+    'auto',
+    'opaque',
+    'transparent',
+  ] as const) {
+    const result = await client.generateImages({ prompt: 'A dog', background })
+    expect(result.stopReason).toBe('stop')
+    const payload = JSON.parse(String(fetch.mock.lastCall?.[1]?.body))
+    expect(payload.background).toBe(background)
+    expect(payload.output_format).toBe('png')
+  }
+})
+
+it('rejects unsupported Seedream 5.0 background settings before requesting generation', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+  const client = createVolcengineImageClient({ model: 'doubao-seedream-5-0-pro-260628', apiKey: 'test-key', fetch })
+  expect(await client.generateImages({ prompt: 'A dog', background: 'auto' })).toMatchObject({
+    stopReason: 'error',
+    errorMessage: expect.stringContaining('does not support'),
+  })
+  expect(await client.generateImages({ prompt: 'A dog', background: 'transparent' })).toMatchObject({
+    stopReason: 'error',
+    errorMessage: expect.stringContaining('alpha channel'),
+  })
+  expect(fetch).not.toHaveBeenCalled()
+})
 
 describe('volcengine layer decomposition', () => {
   it.each([
@@ -148,6 +183,18 @@ it.each([
     'modelink-volcengine',
     'bytedance/doubao-seedream-5.5',
     2 * 0.007246 + 0.018841,
+  ],
+  [
+    'modelink',
+    'modelink-volcengine',
+    'bytedance/doubao-seedream-5.0-pro',
+    undefined,
+  ],
+  [
+    'modelink',
+    'modelink-volcengine',
+    'bytedance/doubao-seedream-5.0-flash',
+    undefined,
   ],
 ] as const)('registers %s generation and calculates supported pricing for %s / %s', async (target, provider, id, total) => {
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({

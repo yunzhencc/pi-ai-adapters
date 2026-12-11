@@ -1,8 +1,10 @@
 import type { CSSProperties, JSX } from 'react'
-import type { ArtifactPreview, GenerationArtifact, GenerationDetails } from '../generation-record'
+import type { GenerationDetails } from '../../../shared/api'
+import type { ArtifactPreview, GenerationArtifact } from '../model/generation-presentation'
 import { ActionIcon, Group, Tooltip } from '@mantine/core'
+import { cn } from 'cn'
 import { useEffect, useId, useRef, useState } from 'react'
-import { artifactUrl, generationSummary } from '../generation-record'
+import { artifactUrl, generationSummary } from '../model/generation-presentation'
 
 const paths = {
   model: 'M4 8v9m5-13v16m6-13v9m5-11v14',
@@ -30,6 +32,29 @@ export function RecordIcon({ name, size = 17 }: { name: keyof typeof paths, size
   )
 }
 
+function HistoryAction({ icon, label, disabled, onClick }: {
+  icon: 'edit' | 'retry'
+  label: string
+  disabled?: boolean
+  onClick: () => void
+}): JSX.Element {
+  return (
+    <Tooltip label={label}>
+      <ActionIcon
+        type="button"
+        className="rounded-lg! text-[#fff9]! transition-[background-color] duration-[120ms] ease-[ease] focus-visible:outline! focus-visible:outline-1! focus-visible:outline-offset-2! focus-visible:outline-[#c3c5c9]! disabled:bg-transparent! disabled:opacity-40! enabled:hover:bg-[#ffffff0d]! [--ai-size:24px]! [@media(max-width:760px)]:[--ai-size:32px]!"
+        variant="subtle"
+        color="gray"
+        aria-label={label}
+        disabled={disabled}
+        onClick={onClick}
+      >
+        <RecordIcon name={icon} size={14} />
+      </ActionIcon>
+    </Tooltip>
+  )
+}
+
 function GenerationHeading({ prompt, model, summary, parameterTitle }: {
   prompt: string
   model?: string
@@ -53,30 +78,28 @@ function GenerationHeading({ prompt, model, summary, parameterTitle }: {
   }, [prompt])
 
   const metadata = (
-    <span className="generation-meta">
-      <span className="generation-model">
+    <span className={cn('inline-flex flex-wrap items-center gap-x-1 align-middle text-xs/[18px] text-[#a8aaaf]', overflow ? 'max-w-full' : 'ms-2 max-w-[calc(100%_-_8px)]')}>
+      <span className="inline-flex min-w-0 max-w-full items-center gap-1 [&_svg]:flex-none">
         {model && <RecordIcon name="model" size={12} />}
-        <span title={model}>{model ?? '模型未记录'}</span>
+        <span className="truncate" title={model}>{model ?? '模型未记录'}</span>
       </span>
-      <span className="generation-settings" title={parameterTitle}>{summary}</span>
+      <span className="relative min-w-0 ps-2 before:absolute before:start-0 before:top-1/2 before:h-2.5 before:w-px before:-translate-y-1/2 before:bg-[#4a4c50]" title={parameterTitle}>{summary}</span>
     </span>
   )
   return (
-    <header className="generation-card-header">
-      <span ref={measureRef} className="generation-prompt generation-prompt-clamp generation-prompt-measure" aria-hidden="true">{prompt}</span>
+    <header className="relative w-full min-w-0 leading-[22px] wrap-anywhere">
+      <span ref={measureRef} className="align-middle text-[14px] whitespace-pre-wrap pointer-events-none invisible absolute inset-x-0 top-0 line-clamp-4" aria-hidden="true">{prompt}</span>
       <span
         id={id}
-        className={`generation-prompt${overflow && !expanded
-          ? ' generation-prompt-clamp'
-          : ''}`}
+        className={cn('align-middle text-[14px] whitespace-pre-wrap', overflow && !expanded && 'line-clamp-4')}
       >
         {prompt}
       </span>
       {overflow
         ? (
-            <div className="generation-heading-footer">
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
               {metadata}
-              <button type="button" className="generation-prompt-toggle" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(value => !value)}>
+              <button type="button" className="cursor-pointer border-0 bg-transparent px-0 py-0.5 text-[12px] text-[#a8aaaf] hover:text-[#f2f3f4]" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(value => !value)}>
                 {expanded ? '收起' : '展开'}
               </button>
             </div>
@@ -139,7 +162,7 @@ export function GenerationCard({ prompt, details, artifacts, pending, error, dis
       ].filter(Boolean).join(' · ')
 
   return (
-    <article className="generation-card" aria-label={`${kind}生成记录`}>
+    <article className="mb-7 grid w-full gap-3 [@media(max-width:760px)]:gap-2.5" aria-label={`${kind}生成记录`}>
       <GenerationHeading
         key={prompt}
         prompt={prompt}
@@ -160,18 +183,19 @@ export function GenerationCard({ prompt, details, artifacts, pending, error, dis
             : '视频'} ${index + 1}`
           return (
             <div
-              className="generation-artifact"
+              className="generation-artifact group/artifact relative min-w-0"
               key={artifact.file}
               style={picture
                 ? imageRatioStyle(displayRatio)
                 : undefined}
               data-fixed-ratio={(picture && explicitImageRatio !== undefined) || undefined}
             >
-              <button className="generation-preview" type="button" onClick={event => onPreview?.({ prompt, details, artifacts, index }, event.currentTarget)} aria-label={title}>
+              <button className="generation-preview block w-full cursor-zoom-in overflow-hidden rounded-lg border-0 bg-[#262729] p-0" type="button" onClick={event => onPreview?.({ prompt, details, artifacts, index }, event.currentTarget)} aria-label={title}>
                 {artifact.mode === 'image'
                   ? (
                       <img
                         src={url}
+                        className="block max-h-[56dvh] w-full object-contain"
                         alt="生成的图片"
                         loading="lazy"
                         onLoad={({ currentTarget }) => {
@@ -186,6 +210,7 @@ export function GenerationCard({ prompt, details, artifacts, pending, error, dis
                   : (
                       <video
                         src={`${url}#t=0.001`}
+                        className="block max-h-[56dvh] w-full object-contain"
                         muted
                         loop
                         playsInline
@@ -210,8 +235,8 @@ export function GenerationCard({ prompt, details, artifacts, pending, error, dis
                       />
                     )}
               </button>
-              <span className="generation-ai-label">AI 生成</span>
-              <div className="generation-artifact-actions">
+              <span className="pointer-events-none absolute start-2 top-2 rounded-[5px] border border-solid border-[#ffffff70] bg-[#15161742] px-[5px] py-0.5 text-[11px] text-white">AI 生成</span>
+              <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 ease-in-out group-hover/artifact:opacity-100 group-focus-within/artifact:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100">
                 <Tooltip
                   label={artifact.mode === 'video'
                     ? '暂不支持引用本地视频'
@@ -219,7 +244,7 @@ export function GenerationCard({ prompt, details, artifacts, pending, error, dis
                 >
                   <ActionIcon
                     type="button"
-                    className="artifact-action"
+                    className="rounded-[7px]! bg-[#202226d9]! text-white! hover:bg-[#363941]! aria-disabled:cursor-not-allowed! aria-disabled:text-[#ffffff80]!"
                     size={32}
                     aria-label={`引用${artifact.mode === 'image'
                       ? '图片'
@@ -234,7 +259,7 @@ export function GenerationCard({ prompt, details, artifacts, pending, error, dis
                   </ActionIcon>
                 </Tooltip>
                 <Tooltip label="下载">
-                  <ActionIcon component="a" className="artifact-action" size={32} href={url} download={artifact.file} aria-label={`下载${kind} ${index + 1}`}>
+                  <ActionIcon component="a" className="rounded-[7px]! bg-[#202226d9]! text-white! hover:bg-[#363941]! aria-disabled:cursor-not-allowed! aria-disabled:text-[#ffffff80]!" size={32} href={url} download={artifact.file} aria-label={`下载${kind} ${index + 1}`}>
                     <RecordIcon name="download" />
                   </ActionIcon>
                 </Tooltip>
@@ -244,7 +269,7 @@ export function GenerationCard({ prompt, details, artifacts, pending, error, dis
         })}
         {Array.from({ length: placeholders }, (_item, index) => (
           <div
-            className="generation-placeholder"
+            className="generation-placeholder grid max-h-[56dvh] place-items-center rounded-lg border border-dashed border-[#45464a] bg-[#222325] text-[13px] text-[#babcbe] data-[image-pending]:relative data-[image-pending]:isolate data-[image-pending]:overflow-hidden data-[image-pending]:border-transparent data-[image-pending]:bg-[#292929] data-[image-pending]:text-[#f0f0f0]"
             data-image-pending={(pending && imageLayout) || undefined}
             key={index}
             style={imageLayout
@@ -258,7 +283,7 @@ export function GenerationCard({ prompt, details, artifacts, pending, error, dis
             {pending && imageLayout
               ? (
                   <span
-                    className="generation-placeholder-label"
+                    className="generation-placeholder-label text-[15px] font-semibold text-[#f7f7f7]"
                     role={index === 0
                       ? 'status'
                       : undefined}
@@ -274,15 +299,15 @@ export function GenerationCard({ prompt, details, artifacts, pending, error, dis
         ))}
       </div>
       {pending && !imageLayout && (
-        <p className="generation-status" role="status">
+        <p className="m-0 text-[12px] text-[#aeb0b5]" role="status">
           正在生成
           {kind}
           …
         </p>
       )}
-      {error && <p className="generation-status" role="alert">{error}</p>}
+      {error && <p className="m-0 text-[12px] text-[#aeb0b5]" role="alert">{error}</p>}
       {!pending && !error && missing > 0 && (
-        <p className="generation-status" role="status">
+        <p className="m-0 text-[12px] text-[#aeb0b5]" role="status">
           已生成
           {artifacts.length}
           /
@@ -292,17 +317,9 @@ export function GenerationCard({ prompt, details, artifacts, pending, error, dis
         </p>
       )}
       {!pending && (onEdit || onRetry) && (
-        <Group className="generation-actions" gap={2} aria-label="生成记录操作">
-          {onEdit && (
-            <Tooltip label="编辑">
-              <ActionIcon type="button" className="generation-history-action" variant="subtle" color="gray" aria-label="编辑" disabled={disabled} onClick={onEdit}><RecordIcon name="edit" size={14} /></ActionIcon>
-            </Tooltip>
-          )}
-          {onRetry && (
-            <Tooltip label="重新生成">
-              <ActionIcon type="button" className="generation-history-action" variant="subtle" color="gray" aria-label="重新生成" disabled={disabled} onClick={onRetry}><RecordIcon name="retry" size={14} /></ActionIcon>
-            </Tooltip>
-          )}
+        <Group gap={2} aria-label="生成记录操作">
+          {onEdit && <HistoryAction icon="edit" label="编辑" disabled={disabled} onClick={onEdit} />}
+          {onRetry && <HistoryAction icon="retry" label="重新生成" disabled={disabled} onClick={onRetry} />}
         </Group>
       )}
 

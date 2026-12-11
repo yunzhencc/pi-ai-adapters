@@ -1,7 +1,7 @@
 import type { ImagesOptions, Provider } from '@earendil-works/pi-ai'
 import type { QueueImageInput } from '../api/fal-queue-image-generation.js'
 import type { ImageQueueWaitOptions } from '../api/fal-queue-images.js'
-import type { ImageClientCredentials, ImageGenerationClient } from './image-adapter.js'
+import type { GenerateImagesRequest, ImageClientCredentials, ImageGenerationClient } from './image-adapter.js'
 import { envApiKeyAuth } from '@earendil-works/pi-ai'
 import { queuedImages } from '../api/fal-queue-image-generation.js'
 import { qiniuImageUsage } from '../api/qiniu-image-usage.js'
@@ -15,7 +15,16 @@ export interface QiniuImageProviderOptions extends Omit<ImageQueueWaitOptions, '
   mediaOrigins?: readonly string[]
 }
 
+export type QiniuKlingImageSettings
+  = | { mode: 'single', count: number }
+    | { mode: 'series', count: number | 'auto' }
+
+export interface QiniuGenerateImagesRequest extends GenerateImagesRequest {
+  kling?: QiniuKlingImageSettings
+}
+
 const api = 'qiniu-image-queue'
+const klingImageModel = 'kling/kling-image-4.0'
 
 function gptImageSize(options?: ImagesOptions): { width: number, height: number } | undefined {
   const { size, aspectRatio } = options ?? {}
@@ -45,7 +54,11 @@ function gptImageSize(options?: ImagesOptions): { width: number, height: number 
   }
 }
 
-function gptImageRoutes(modelId: string, edit: boolean): { route: string, requestRoute: string } | undefined {
+function imageRoutes(modelId: string, edit: boolean): { route: string, requestRoute: string } | undefined {
+  if (modelId === klingImageModel) {
+    const route = edit ? 'kling/v4/image-to-image' : 'kling/v4/text-to-image'
+    return { route, requestRoute: route }
+  }
   const variant = /^(openai\/gpt-image-2\.[56])-(flare|sunburst)$/.exec(modelId)
   if (variant)
     return { route: `${variant[1]}/${variant[2]}/${edit ? 'edit' : 'text-to-image'}`, requestRoute: variant[1] }
@@ -72,7 +85,33 @@ function imagePayload({ prompt, references }: QueueImageInput, options: ImagesOp
   }
 }
 
-function qiniuAdapter(config: QiniuImageProviderOptions): ReturnType<typeof imageAdapter> {
+function klingImageCount(settings: QiniuKlingImageSettings | undefined): Record<string, unknown> {
+  if (settings === undefined)
+    return { num_images: 1 }
+  const { mode, count } = settings
+  if (mode === 'series' && (count === 'auto' || (Number.isInteger(count) && count >= 2 && count <= 10)))
+    return { result_type: 'series', series_amount: count }
+  if (mode === 'single' && Number.isInteger(count) && count >= 1 && count <= 9)
+    return { result_type: 'single', num_images: count }
+  throw new Error('Kling Image 4.0 count must be an integer from 1 to 9 for single mode or 2 to 10 or auto for series mode')
+}
+
+function klingImagePayload({ prompt, references }: QueueImageInput, options: ImagesOptions | undefined, settings: QiniuKlingImageSettings | undefined): Record<string, unknown> {
+  const resolution = options?.size?.toUpperCase()
+  if (resolution !== undefined && !['2K', '4K', '8K'].includes(resolution))
+    throw new Error('Kling Image 4.0 resolution must be 2K, 4K or 8K')
+  if (references.length > 10 || references.some(reference => reference.startsWith('data:')))
+    throw new Error('Kling Image 4.0 accepts at most 10 reference images via public HTTP or HTTPS URLs')
+  return {
+    prompt,
+    ...klingImageCount(settings),
+    resolution,
+    aspect_ratio: options?.aspectRatio,
+    ...(references.length && { image_urls: references }),
+  }
+}
+
+function qiniuAdapter(config: QiniuImageProviderOptions): ReturnType<typeof imageAdapter<QiniuGenerateImagesRequest>> {
   const id = config.id ?? QINIU_QUEUE_IMAGE_MODELS[0].provider
   const endpoint = queueEndpoint(config.baseUrl)
   const models = QINIU_QUEUE_IMAGE_MODELS.map(model => ({
@@ -81,7 +120,7 @@ function qiniuAdapter(config: QiniuImageProviderOptions): ReturnType<typeof imag
     baseUrl: endpoint.href,
   }))
 
-  return imageAdapter({
+  return imageAdapter<QiniuGenerateImagesRequest>({
     id,
     name: 'Qiniu Image Queue',
     baseUrl: endpoint.href,
@@ -89,17 +128,23 @@ function qiniuAdapter(config: QiniuImageProviderOptions): ReturnType<typeof imag
       apiKey: envApiKeyAuth('Qiniu API key', ['QINIU_API_KEY']),
     },
     models,
-  }, api, queuedImages({
+  }, api, queuedImages<QiniuGenerateImagesRequest>({
     ...config,
-    authorization: 'Bearer',
+    authorization: modelId => modelId === klingImageModel
+      ? 'Key'
+      : 'Bearer',
     usage: (response, model) => qiniuImageUsage(response, model.id, model.baseUrl),
     mediaOrigins: config.mediaOrigins ?? [
       endpoint.origin,
       'https://aitoken-image.qnaigc.com',
       'https://aitoken-video.qnaigc.com',
     ],
-    routes: gptImageRoutes,
-    payload: (input, options, model) => {
+    routes: imageRoutes,
+    payload: (input, options, model, request) => {
+      if (model.id === klingImageModel)
+        return klingImagePayload(input, options, request.kling)
+      if (request.kling !== undefined)
+        throw new Error('Kling image settings require the Kling Image 4.0 model')
       if (!model.id.startsWith('openai/gpt-image-'))
         return imagePayload(input, options, model.id === 'google/nano-banana-2-lite')
       const size = gptImageSize(options)
@@ -121,7 +166,7 @@ export function createQiniuImageProvider(config: QiniuImageProviderOptions = {})
   return qiniuAdapter(config).provider()
 }
 
-export function createQiniuImageClient(config: QiniuImageProviderOptions & ImageClientCredentials): ImageGenerationClient {
+export function createQiniuImageClient(config: QiniuImageProviderOptions & ImageClientCredentials): ImageGenerationClient<QiniuGenerateImagesRequest> {
   return qiniuAdapter(config).client(config)
 }
 

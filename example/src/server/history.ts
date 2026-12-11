@@ -1,43 +1,13 @@
-import type { GenerationDetails, ReferencePosition } from '../generation-record'
+import type { ChatMessage, ChatThread, ChatThreadPage, DocumentAttachment, GenerationDetails, SessionMode } from '../shared/api'
 import { Buffer } from 'node:buffer'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import process from 'node:process'
 import { DatabaseSync } from 'node:sqlite'
 
-export interface ChatMessage {
-  id: string
-  role: 'user' | 'assistant'
-  content: string
-  references?: string[]
-  referencePositions?: ReferencePosition[]
-  documents?: string[]
-  documentAttachments?: DocumentAttachment[]
-  documentPositions?: DocumentPosition[]
-  image?: string
-  video?: string
-}
-
-export interface DocumentAttachment {
-  id: string
-  name: string
-}
-
-export interface DocumentPosition {
-  offset: number
-  documentIndex: number
-}
-
 export interface StoredDocument extends DocumentAttachment {
   text: string
 }
-
-export interface ChatThread {
-  id: string
-  title: string
-}
-
-export type SessionMode = 'agent' | 'image' | 'video'
 
 export function isGenerationMode(mode: unknown): mode is 'image' | 'video' {
   return mode === 'image' || mode === 'video'
@@ -336,12 +306,6 @@ export function saveMediaExchange(threadId: string, user: ChatMessage & { genera
 interface ThreadCursor {
   lastMessage: number
   id: string
-}
-
-export interface ChatThreadPage {
-  sessions: ChatThread[]
-  nextCursor: string | null
-  hasMore: boolean
 }
 
 const threadPageSize = 20

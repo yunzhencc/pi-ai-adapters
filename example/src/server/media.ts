@@ -1,7 +1,6 @@
 import type { ImageReference } from 'pi-ai-adapters'
-import type { GenerationInput, ReferencePosition } from '../generation-record'
-import type { ImageSettings } from '../image-settings'
-import type { VideoModelId, VideoSettings } from '../video-settings'
+import type { GenerationInput, MediaCatalogs, ReferencePosition } from '../shared/api'
+import type { ImageSettings, VideoModelId, VideoSettings } from '../shared/model'
 import type { ThreadMediaFile } from './history'
 import { Buffer } from 'node:buffer'
 import { openAsBlob } from 'node:fs'
@@ -11,9 +10,8 @@ import process from 'node:process'
 import { createQiniuImageClient, createQiniuImageProvider, createQiniuVideoClient } from 'pi-ai-adapters/qiniu'
 import { createVolcengineImageClient, createVolcengineImageProvider } from 'pi-ai-adapters/volcengine'
 import sharp from 'sharp'
-import { maxGenerationReferences, maxReferenceFileBytes, validReferencePositions } from '../generation-record'
-import { imageCapabilities, normalizeImageSettings } from '../image-settings'
-import { isWanModel, normalizeVideoSettings } from '../video-settings'
+import { maxGenerationReferences, maxReferenceFileBytes, validReferencePositions } from '../shared/api'
+import { imageCapabilities, isWanModel, klingImageModel, normalizeImageSettings, normalizeVideoSettings } from '../shared/model'
 import { chatDatabasePath, claimSessionMode, hasImageArtifact, hasStoredMedia, isDeletedThread, saveMediaExchange, saveUploadedImage, trackThreadRun } from './history'
 
 const queueImageModels = createQiniuImageProvider().getAllModels?.() ?? []
@@ -26,7 +24,7 @@ const videoModels = [
   { id: 'kling-v2-5-turbo', name: 'Kling 2.5 Turbo Pro' },
 ] as const
 
-export const mediaModels = {
+export const mediaModels: MediaCatalogs = {
   image: {
     provider: '七牛云',
     defaultId: 'google/nano-banana-2-lite',
@@ -345,6 +343,7 @@ function seedreamSize({ size, aspectRatio }: ImageSettings): string {
 }
 
 async function generateImages(model: string, prompt: string, settings: ImageSettings, references: ImageReference[], apiKey: string, signal: AbortSignal): Promise<{ format: string, data: string }[]> {
+  const kling = model === klingImageModel
   const seedream = seedreamModels.some(item => item.id === model)
   const client = seedream
     ? createVolcengineImageClient({ apiKey, target: 'modelink' })
@@ -353,26 +352,36 @@ async function generateImages(model: string, prompt: string, settings: ImageSett
     model,
     prompt,
     ...(references.length && { references }),
+    ...(kling && {
+      kling: { mode: settings.generationMode ?? 'single', count: settings.count },
+    }),
     size: seedream
       ? seedreamSize(settings)
       : settings.size,
+    ...(seedream && settings.background !== undefined && { background: settings.background }),
     ...(seedream || settings.aspectRatio === 'auto'
       ? {}
       : { aspectRatio: settings.aspectRatio }),
   }
   const results = await Promise.allSettled(
-    Array.from({ length: settings.count }, () => client.generateImages(request, { signal })),
+    Array.from({
+      length: kling ? 1 : settings.count,
+    }, () => client.generateImages(request, { signal })),
   )
   return results.flatMap((result) => {
     if (result.status !== 'fulfilled' || result.value.stopReason !== 'stop')
       return []
-    const image = result.value.output.find(item => item.type === 'image')
-    const format = image && /^image\/(png|jpeg|webp|gif|avif)$/.exec(image.mimeType)?.[1]
-    return image?.data && format
-      ? [
-          { data: image.data, format },
-        ]
-      : []
+    const images = result.value.output.filter(item => item.type === 'image')
+    return (kling
+      ? images
+      : images.slice(0, 1)).flatMap(({ data, mimeType }) => {
+      const format = /^image\/(png|jpeg|webp|gif|avif)$/.exec(mimeType)?.[1]
+      return data && format
+        ? [
+            { data, format },
+          ]
+        : []
+    })
   })
 }
 
@@ -388,11 +397,13 @@ function readSettings<Settings extends ImageSettings | VideoSettings>(
     return settings
 }
 
-async function resolveGenerationReferences(threadId: string, input: unknown, videoModel?: VideoModelId): Promise<ResolvedReference[] | Response> {
+async function resolveGenerationReferences(threadId: string, input: unknown, modelId: string, videoModel?: VideoModelId): Promise<ResolvedReference[] | Response> {
   try {
     const references = await resolveReferences(threadId, input, videoModel !== undefined)
     if (references.length && videoModel && !isWanModel(videoModel))
       return Response.json({ error: '请使用 Wan 模型生成带参考图片的视频。' }, { status: 400 })
+    if (modelId === klingImageModel && references.length)
+      return Response.json({ error: 'Kling Image 4.0 仅接受公网参考图 URL。请移除本地参考图后重试。' }, { status: 400 })
     return references
   }
   catch (error) {
@@ -430,7 +441,7 @@ export async function generateMedia(request: Request, kind: MediaKind = 'image')
 
   const settings = videoModel
     ? readSettings(input?.settings, (supplied: Partial<Record<keyof VideoSettings, unknown>>) => normalizeVideoSettings(videoModel.id, supplied))
-    : readSettings(input?.settings, (supplied: Partial<Record<keyof ImageSettings, unknown>>) => normalizeImageSettings(imageCapabilities(model.id), supplied))
+    : readSettings(input?.settings, (supplied: Partial<Record<keyof ImageSettings, unknown>>) => normalizeImageSettings(imageCapabilities(model.id, { acceptLegacyRatios: true }), supplied))
   if (!settings)
     return Response.json({ error: `所选模型不支持这些${label}参数。` }, { status: 400 })
 
@@ -438,7 +449,7 @@ export async function generateMedia(request: Request, kind: MediaKind = 'image')
   if (!apiKey)
     return Response.json({ error: '请先为创作台配置 QINIU_API_KEY。' }, { status: 503 })
 
-  const references = await resolveGenerationReferences(threadId, input?.references, videoModel?.id)
+  const references = await resolveGenerationReferences(threadId, input?.references, model.id, videoModel?.id)
   if (references instanceof Response)
     return references
   const positions: unknown = input?.referencePositions

@@ -22,9 +22,12 @@ export default {
     'openai/gpt-image-2.5-sunburst': 'GPT-Image-2.5-Sunburst',
     'openai/gpt-image-2.6-flare': 'GPT-Image-2.6-Flare',
     'openai/gpt-image-2.6-sunburst': 'GPT-Image-2.6-Sunburst',
+    'kling/kling-image-4.0': 'Kling Image 4.0',
   }),
   ...imageModelsByApi('modelink-volcengine', 'image-volcengine', 'https://api.qnaigc.com/volcengine/v3/images/generations', {
     'bytedance/doubao-seedream-5.5': 'Seedream 5.5',
+    'bytedance/doubao-seedream-5.0-pro': 'Seedream 5.0 Pro',
+    'bytedance/doubao-seedream-5.0-flash': 'Seedream 5.0 Flash',
   }),
   'openai-completions': {
     'chat:deepseek/deepseek-v4-pro-0813': {

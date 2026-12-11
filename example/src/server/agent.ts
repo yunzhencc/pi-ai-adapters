@@ -1,4 +1,5 @@
 import type { BaseEvent, RunAgentInput } from '@ag-ui/core'
+import type { AgentCatalog } from '../shared/api'
 import process from 'node:process'
 import { AbstractAgent } from '@ag-ui/client'
 import { EventType } from '@ag-ui/core'
@@ -63,7 +64,7 @@ export async function summarizeTitle(message: string): Promise<string> {
     : ''
 }
 
-export const agentModels = apiKey
+export const agentModels: AgentCatalog | null = apiKey
   ? {
       provider: '七牛云',
       defaultId: modelId,

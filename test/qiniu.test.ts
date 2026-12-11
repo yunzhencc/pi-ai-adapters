@@ -3,10 +3,140 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { createModels } from '@earendil-works/pi-ai'
 import { describe, expect, it, vi } from 'vitest'
-import { createImageQueueClient, createQiniuImageProvider } from '../src/index.js'
+import { createImageQueueClient, createQiniuImageClient, createQiniuImageProvider } from '../src/index.js'
 
 const modelId = 'google/nano-banana-2.1'
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII='
+
+describe('kling image 4.0', () => {
+  const model = 'kling/kling-image-4.0'
+
+  it.each(['text-to-image', 'image-to-image'])('uses the %s queue with Key authentication', async (operation) => {
+    const base = 'https://api.qnaigc.com/queue'
+    const route = `${base}/kling/v4/${operation}`
+    const reference = 'https://example.com/reference.png'
+    const media = 'https://aitoken-image.qnaigc.com/output.png'
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ request_id: 'id' }))
+      .mockResolvedValueOnce(Response.json({ status: 'COMPLETED' }))
+      .mockResolvedValueOnce(Response.json({
+        images: [
+          { url: media },
+        ],
+      }))
+      .mockResolvedValueOnce(new Response(Buffer.from(png, 'base64'), {
+        headers: { 'content-type': 'image/png' },
+      }))
+    const client = createQiniuImageClient({ apiKey: 'test-key', fetch })
+    const edit = operation === 'image-to-image'
+    const result = await client.generateImages({
+      model,
+      prompt: 'A red circle',
+      size: '8K',
+      aspectRatio: '16:9',
+      ...(edit && {
+        references: [
+          { url: reference },
+        ],
+      }),
+    })
+    expect(result).toMatchObject({ stopReason: 'stop', responseId: 'id' })
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+      route,
+      `${route}/requests/id/status`,
+      `${route}/requests/id`,
+      media,
+    ])
+    for (const [, init] of fetch.mock.calls.slice(0, 3))
+      expect(new Headers(init?.headers).get('authorization')).toBe('Key test-key')
+    expect(new Headers(fetch.mock.calls[3][1]?.headers).has('authorization')).toBe(false)
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({
+      prompt: 'A red circle',
+      resolution: '8K',
+      aspect_ratio: '16:9',
+      num_images: 1,
+      ...(edit && {
+        image_urls: [reference],
+      }),
+    })
+  })
+
+  it.each([
+    [
+      { mode: 'series', count: 2 },
+      { result_type: 'series', series_amount: 2 },
+    ],
+    [
+      { mode: 'series', count: 'auto' },
+      { result_type: 'series', series_amount: 'auto' },
+    ],
+    [
+      { mode: 'single', count: 2 },
+      { result_type: 'single', num_images: 2 },
+    ],
+  ] as const)('submits one task for %j and returns all outputs in order', async (kling, parameters) => {
+    const first = 'https://aitoken-image.qnaigc.com/first.png'
+    const second = 'https://aitoken-image.qnaigc.com/second.png'
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ request_id: 'series-id' }))
+      .mockResolvedValueOnce(Response.json({ status: 'COMPLETED' }))
+      .mockResolvedValueOnce(Response.json({
+        images: [
+          { url: first },
+          { url: second },
+        ],
+      }))
+      .mockResolvedValueOnce(new Response('first', {
+        headers: { 'content-type': 'image/png' },
+      }))
+      .mockResolvedValueOnce(new Response('second', {
+        headers: { 'content-type': 'image/png' },
+      }))
+    const client = createQiniuImageClient({ apiKey: 'test-key', fetch })
+    const result = await client.generateImages({ model, prompt: 'A sequence', kling })
+    const submissions = fetch.mock.calls.filter(([, init]) => init?.method === 'POST')
+    expect(submissions).toHaveLength(1)
+    expect(JSON.parse(String(submissions[0][1]?.body))).toEqual({ prompt: 'A sequence', ...parameters })
+    expect(result.stopReason).toBe('stop')
+    expect(result.output).toEqual(['first', 'second'].map(value => ({
+      type: 'image',
+      mimeType: 'image/png',
+      data: Buffer.from(value).toString('base64'),
+    })))
+  })
+
+  it.each([
+    { mode: 'series', count: 1 },
+    { mode: 'series', count: 11 },
+    { mode: 'single', count: 10 },
+    { mode: 'single', count: 1.5 },
+  ] as const)('rejects an invalid count for %j before submitting', async (kling) => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+    const client = createQiniuImageClient({ apiKey: 'test-key', fetch })
+    const result = await client.generateImages({ model, prompt: 'A sequence', kling })
+    expect(result).toMatchObject({
+      stopReason: 'error',
+      errorMessage: expect.stringContaining('count'),
+    })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('rejects inline reference images before submitting', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+    const client = createQiniuImageClient({ apiKey: 'test-key', fetch })
+    expect(await client.generateImages({
+      model,
+      prompt: 'A red circle',
+      references: [
+        { data: png, mimeType: 'image/png' },
+      ],
+    })).toMatchObject({
+      stopReason: 'error',
+      errorMessage: expect.stringContaining('public HTTP'),
+    })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+})
 
 describe('qiniu image provider', () => {
   it.each([

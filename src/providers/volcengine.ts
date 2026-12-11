@@ -1,8 +1,9 @@
 import type { Provider } from '@earendil-works/pi-ai'
+import type { ImageGenerationRequest } from '../api/image-input.js'
 import type { ImageGenerationResult } from '../api/image-usage.js'
 import type { VolcengineImageRequest, VolcengineImagesClientOptions } from '../api/volcengine-images.js'
 import type { VolcengineLayerClient } from '../api/volcengine-layers.js'
-import type { ImageClientCredentials, ImageGenerationClient } from './image-adapter.js'
+import type { GenerateImagesRequest, ImageClientCredentials, ImageGenerationClient } from './image-adapter.js'
 import { envApiKeyAuth } from '@earendil-works/pi-ai'
 import { imageReferences } from '../api/image-input.js'
 import { volcengineImageUsage } from '../api/volcengine-image-usage.js'
@@ -40,6 +41,12 @@ export interface VolcengineProviderOptions {
 
 export interface VolcengineLayerClientOptions extends VolcengineProviderOptions, Omit<VolcengineImagesClientOptions, 'endpoint' | 'timeoutMs'> {}
 
+export type VolcengineImageBackground = NonNullable<VolcengineImageRequest['background']>
+
+export interface VolcengineGenerateImagesRequest extends GenerateImagesRequest {
+  background?: VolcengineImageBackground
+}
+
 export function createVolcengineLayerClient(config: VolcengineLayerClientOptions): VolcengineLayerClient {
   const target = targets[config.target ?? 'ark']
   return createLayerClient({
@@ -49,7 +56,7 @@ export function createVolcengineLayerClient(config: VolcengineLayerClientOptions
   })
 }
 
-function volcengineAdapter(config: VolcengineProviderOptions): ReturnType<typeof imageAdapter> {
+function volcengineAdapter(config: VolcengineProviderOptions): ReturnType<typeof imageAdapter<VolcengineGenerateImagesRequest>> {
   const target = targets[config.target ?? 'ark']
   const endpoint = config.endpoint ?? target.models[0].baseUrl
   const models = config.model === undefined
@@ -57,7 +64,7 @@ function volcengineAdapter(config: VolcengineProviderOptions): ReturnType<typeof
     : [
         { ...target.models[0], id: config.model, baseUrl: endpoint },
       ]
-  return imageAdapter({
+  return imageAdapter<VolcengineGenerateImagesRequest>({
     id: target.models[0].provider,
     name: target.name,
     baseUrl: endpoint,
@@ -76,6 +83,7 @@ function volcengineAdapter(config: VolcengineProviderOptions): ReturnType<typeof
     }
     try {
       const references = imageReferences(input)
+      const background = imageBackgroundPayload(model.id, input, references)
       if (options?.aspectRatio && options.aspectRatio !== 'auto')
         throw new Error('Use size in WIDTHxHEIGHT format to set an explicit aspect ratio')
       const headers = new Headers()
@@ -105,6 +113,7 @@ function volcengineAdapter(config: VolcengineProviderOptions): ReturnType<typeof
           ? references
           : references[0],
         size: options?.size,
+        ...background,
         output_format: seedream4 ? undefined : 'png',
         response_format: 'b64_json',
       } as const
@@ -143,6 +152,22 @@ export function createVolcengineImageProvider(config: VolcengineProviderOptions 
   return volcengineAdapter(config).provider()
 }
 
-export function createVolcengineImageClient(config: VolcengineProviderOptions & ImageClientCredentials): ImageGenerationClient {
+export function createVolcengineImageClient(config: VolcengineProviderOptions & ImageClientCredentials): ImageGenerationClient<VolcengineGenerateImagesRequest> {
   return volcengineAdapter(config).client(config)
+}
+
+function imageBackgroundPayload(model: string, input: ImageGenerationRequest | VolcengineGenerateImagesRequest, references: readonly string[]): Pick<VolcengineImageRequest, 'background'> {
+  const background = 'background' in input
+    ? input.background
+    : undefined
+  if (background === undefined)
+    return {}
+  if (background !== 'auto' && background !== 'opaque' && background !== 'transparent')
+    throw new Error('Seedream background must be auto, opaque or transparent')
+  const legacy = /seedream-5[.-]0[.-](?:pro|flash)(?:-|$)/.test(model)
+  if (/seedream-(?:4[.-]|5[.-]0[.-]lite(?:-|$))/.test(model) || (legacy && background === 'auto'))
+    throw new Error('This Seedream model does not support the selected background mode')
+  if (legacy && background === 'transparent' && references.length !== 1)
+    throw new Error('Transparent backgrounds on Seedream 5.0 require one reference image with an alpha channel')
+  return { background }
 }

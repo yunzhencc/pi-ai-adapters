@@ -1,10 +1,10 @@
-import type { DocumentPosition } from '../server/history'
+import type { ConversationHistory, DocumentPosition } from '../shared/api'
 import { createFileRoute } from '@tanstack/react-router'
-import { validReferencePositions } from '../generation-record'
 import { summarizeTitle } from '../server/agent'
 import { resolveDocumentAttachments } from '../server/documents'
 import { claimSessionMode, deleteThread, isDeletedThread, isGenerationMode, parseThreadCursor, readGenerations, readHistory, readHistoryPage, readSessionMode, readThreadPage, readThreadTitle, readTitlePrompt, renameThread, saveAutomaticTitle, saveMessage, switchSessionMode } from '../server/history'
 import { removeThreadMedia, resolveReferences } from '../server/media'
+import { validReferencePositions } from '../shared/api'
 
 async function messageReferences(threadId: string, message: {
   role: string
@@ -68,13 +68,13 @@ export const Route = createFileRoute('/api/history')({
             ...readHistoryPage(threadId, cursor),
             mode: readSessionMode(threadId),
             title: readThreadTitle(threadId),
-          })
+          } satisfies ConversationHistory)
         }
         return Response.json({
           messages: readHistory(threadId),
           generations: readGenerations(threadId),
           mode: readSessionMode(threadId),
-        })
+        } satisfies ConversationHistory)
       },
       POST: async ({ request }) => {
         const threadId = new URL(request.url).searchParams.get('sessionId')

@@ -77,11 +77,17 @@ const { base, layers } = await client.decomposeImage({
 
 普通生图和参考图生成可以用 `createVolcengineImageProvider()` 注册到 Pi AI 后调用 `generateImages()`。方舟 Provider 读取 `ARK_API_KEY` 或 `VOLCENGINE_API_KEY`；Modelink Provider 读取 `MODELINK_API_KEY` 或 `QINIU_API_KEY`。
 
+Modelink 的 Seedream 5.0 Pro 和 Flash 分别使用模型 ID `bytedance/doubao-seedream-5.0-pro` 和 `bytedance/doubao-seedream-5.0-flash`。创建 Provider 或客户端时传入 `target: 'modelink'`。
+
 [火山方舟图片 API](https://console.volcengine.com/ark/region:cn-beijing/docs/image-generation-api) · [Modelink 火山格式接口](https://docs.modelink.ai/api/image-volcengine)
 
 ## 直接传入图片 URL 或 Base64
 
 `createQiniuImageClient()`、`createFalImageClient()` 和 `createVolcengineImageClient()` 都提供独立的 `generateImages()`。每张参考图可分别使用 URL 或 Base64。URL 原样传给供应商，需能被供应商访问。Base64 参考图使用 `{ data, mimeType }`，由适配器转换为 Data URI。
+
+Kling Image 4.0 使用 `createQiniuImageClient()`，模型 ID 为 `kling/kling-image-4.0`，分辨率支持 `2K`、`4K`、`8K`。传入 1～10 张公网 HTTP(S) 参考图 URL 时走图生图队列，省略参考图时走文生图队列。示例创作台的本地附件无法作为该模型的参考图。 [Modelink Kling Image 4.0 接口](https://docs.modelink.ai/api/image-fal-kling-image-40)
+
+使用 `kling: { mode: 'series', count: 2 }` 提交一次原生组图任务，返回的 `output` 依次包含整组图片。组图支持 2～10 张或 `'auto'`。使用 `kling: { mode: 'single', count: 2 }` 可在一次任务中生成多张独立候选图，支持 1～9 张。省略 `kling` 时默认生成一张。
 
 ```ts
 import { createFalImageClient } from 'pi-ai-adapters/fal'

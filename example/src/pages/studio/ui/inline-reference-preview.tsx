@@ -73,8 +73,8 @@ export function InlineReferencePreview({ editor }: { editor: Editor | null }): J
           opened
           withinPortal
           offset={6}
-          classNames={{ tooltip: 'inline-reference-preview' }}
-          label={<img src={`/api/images?file=${encodeURIComponent(file)}&variant=preview`} alt={target.getAttribute('aria-label') ?? '参考图预览'} decoding="async" />}
+          classNames={{ tooltip: 'inline-reference-preview pointer-events-none box-border w-max rounded-xl! border border-solid border-[#414347] bg-[#222326]! p-1.5! shadow-[0_8px_24px_#0007]' }}
+          label={<img className="block max-h-[min(280px,50dvh)] max-w-[min(280px,85vw)] rounded-lg object-contain" src={`/api/images?file=${encodeURIComponent(file)}&variant=preview`} alt={target.getAttribute('aria-label') ?? '参考图预览'} decoding="async" />}
         />
       )}
     </div>
