@@ -99,8 +99,7 @@ export function StudioComposer({
   send,
 }: ComposerState): JSX.Element {
   const filePicker = useRef<HTMLInputElement>(null)
-  const videoSource = mode === 'video' && videoCapabilities(video.model).videoSource
-  const supportsLocalVideo = videoSource === 'local-or-url'
+  const supportsLocalVideo = mode === 'video' && video.maxVideoReferences > 0
   return (
     <div className="mx-auto w-[min(calc(100%_-_2*var(--gutter)),var(--column))] composer-wrap pb-[max(12px,env(safe-area-inset-bottom))]" inert={inert}>
       {error && <p className="m-0 mb-2 text-[#ffb4ae]" role="alert">{error}</p>}
@@ -143,7 +142,7 @@ export function StudioComposer({
                 className="[--ai-size:var(--control-size)]! [@media(hover:hover)]:enabled:hover:bg-[#ffffff12]!"
                 aria-label={supportsLocalVideo ? '上传参考图或源视频' : uploadLabels[mode]}
                 title={supportsLocalVideo ? '上传参考图或源视频' : uploadLabels[mode]}
-                disabled={busy || (mode !== 'agent' && referenceCount >= maxGenerationReferences && (!supportsLocalVideo || !!video.sourceVideo))}
+                disabled={busy || (mode !== 'agent' && referenceCount >= maxGenerationReferences && (!supportsLocalVideo || video.videoCount >= video.maxVideoReferences))}
                 onMouseDown={event => event.preventDefault()}
                 onClick={() => filePicker.current?.click()}
               >

@@ -35,10 +35,12 @@ export type VolcengineVideoInput = {
   type: 'reference'
   prompt?: string
   media: readonly VolcengineVideoReference[]
+  taskType?: 'auto' | 'reference' | 'edit' | 'extend'
 })
 
 const statuses = {
   queued: 'queued',
+  creating_assets: 'queued',
   running: 'running',
   succeeded: 'completed',
   failed: 'failed',
@@ -165,6 +167,9 @@ export function createVolcengineVideoClient(config: VolcengineVideoClientOptions
         ratio: input.aspectRatio,
         generate_audio: input.generateAudio,
         watermark: input.watermark,
+        omni_reference_task_type: input.type === 'reference'
+          ? input.taskType
+          : undefined,
       }))
       return {
         requestId: taskId(response.id),

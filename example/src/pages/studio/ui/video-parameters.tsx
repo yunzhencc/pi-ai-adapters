@@ -11,7 +11,9 @@ const videoModeIcons = {
   'reference': 'reference',
   'image': 'image',
   'start-end': 'frames',
+  'image-reference': 'reference',
   'edit': 'edit',
+  'extend': 'edit',
 } as const satisfies Record<VideoMode, string>
 
 export function VideoModeMenu({ disabled, activeMode, modes, onChange }: {
@@ -80,11 +82,14 @@ export function VideoParameters({ model, settings, disabled, onChange, mode }: {
 }): JSX.Element {
   const capabilities = videoCapabilities(model)
   const editsVideo = mode === 'edit'
-  const usesRatio = !editsVideo && mode !== 'image' && mode !== 'start-end'
+  const extendsVideo = mode === 'extend'
+  const usesRatio = !editsVideo && !extendsVideo && mode !== 'image' && mode !== 'start-end'
   const summary = [
     usesRatio
       ? ratioLabel(settings.aspectRatio)
-      : undefined,
+      : extendsVideo
+        ? ratioLabel('adaptive')
+        : undefined,
     settings.resolution,
     editsVideo
       ? undefined
@@ -96,7 +101,7 @@ export function VideoParameters({ model, settings, disabled, onChange, mode }: {
   ].filter(Boolean).join(' · ')
 
   return (
-    <ParameterPopover label="视频参数" summary={summary} ratio={settings.aspectRatio} disabled={disabled}>
+    <ParameterPopover label="视频参数" summary={summary} ratio={extendsVideo ? 'adaptive' : settings.aspectRatio} disabled={disabled}>
       {usesRatio && <ParameterChoices label="比例" values={capabilities.ratios} selected={settings.aspectRatio} disabled={disabled} ratio format={ratioLabel} onChange={aspectRatio => onChange({ ...settings, aspectRatio })} />}
       {capabilities.resolutions.length > 0 && (
         <ParameterChoices label="清晰度" values={capabilities.resolutions} selected={settings.resolution} disabled={disabled} format={value => value} onChange={resolution => onChange({ ...settings, resolution })} />

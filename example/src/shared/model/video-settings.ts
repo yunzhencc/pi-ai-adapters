@@ -8,13 +8,17 @@ export const videoModeLabels = {
   'reference': '全能参考',
   'image': '图生视频',
   'start-end': '首尾帧',
+  'image-reference': '图片参考',
   'edit': '视频编辑',
+  'extend': '视频续写',
 } as const
 
 export type VideoMode = keyof typeof videoModeLabels
 
-export function videoModeOptions(model: VideoModelId, images: number, hasVideo: boolean): { mode: VideoMode, reason?: string }[] {
-  const supportsVideoReference = videoCapabilities(model).videoSource !== undefined
+export function videoModeOptions(model: VideoModelId, images: number, videoCount: number): { mode: VideoMode, reason?: string }[] {
+  const { modes, maxVideoReferences } = videoCapabilities(model)
+  const hasVideo = videoCount > 0
+  const supportsVideoReference = maxVideoReferences > 0
   const reasons: Partial<Record<VideoMode, string>> = {
     ...(images || hasVideo
       ? { text: '请先移除已连接的素材' }
@@ -30,15 +34,26 @@ export function videoModeOptions(model: VideoModelId, images: number, hasVideo: 
     ...(images < 1 || images > 2 || hasVideo
       ? { 'start-end': '需要一张首帧图，可附加一张尾帧图，且不能有源视频' }
       : {}),
-    ...(!hasVideo
-      ? { edit: '需要一段源视频，可附加参考图' }
+    ...(!images || hasVideo
+      ? { 'image-reference': '需要至少一张参考图，且不能有视频' }
+      : {}),
+    ...(videoCount !== 1
+      ? { edit: '需要且仅接受一段源视频，可附加参考图' }
+      : {}),
+    ...(!hasVideo || videoCount > maxVideoReferences
+      ? { extend: `需要 1–${maxVideoReferences} 段参考视频` }
       : {}),
   }
-  return videoCapabilities(model).modes.map(mode => ({ mode, reason: reasons[mode] }))
+  return modes.map(mode => ({
+    mode,
+    reason: mode === 'reference' && maxVideoReferences > 0 && videoCount > maxVideoReferences
+      ? `最多添加 ${maxVideoReferences} 段视频。`
+      : reasons[mode],
+  }))
 }
 
-export function selectVideoMode(model: VideoModelId, images: number, hasVideo: boolean, preferred?: VideoMode): VideoMode | undefined {
-  const options = videoModeOptions(model, images, hasVideo)
+export function selectVideoMode(model: VideoModelId, images: number, videoCount: number, preferred?: VideoMode): VideoMode | undefined {
+  const options = videoModeOptions(model, images, videoCount)
   return options.find(option => option.mode === preferred && !option.reason)?.mode
     ?? options.find(option => !option.reason)?.mode
 }
@@ -78,7 +93,7 @@ interface VideoCapabilities {
   audio: boolean
   modes: readonly VideoMode[]
   counts: readonly number[]
-  videoSource?: 'local-or-url'
+  maxVideoReferences: number
 }
 
 export function videoCapabilities(model: VideoModelId): VideoCapabilities {
@@ -94,8 +109,11 @@ export function videoCapabilities(model: VideoModelId): VideoCapabilities {
         'reference',
         'image',
         'start-end',
+        'image-reference',
+        'edit',
+        'extend',
       ],
-      videoSource: 'local-or-url',
+      maxVideoReferences: 5,
       counts,
     }
   }
@@ -119,9 +137,9 @@ export function videoCapabilities(model: VideoModelId): VideoCapabilities {
       : wan
         ? ['text', 'reference']
         : ['text'],
-    videoSource: model === 'kling-video-o1'
-      ? 'local-or-url'
-      : undefined,
+    maxVideoReferences: model === 'kling-video-o1'
+      ? 1
+      : 0,
     counts,
   }
 }
@@ -133,7 +151,9 @@ function allowed<Value>(values: readonly Value[], value: unknown, fallback: Valu
 export function normalizeVideoSettings(model: VideoModelId, input: Partial<Record<keyof VideoSettings, unknown>> = {}): VideoSettings {
   const options = videoCapabilities(model)
   return {
-    aspectRatio: allowed<VideoRatio>(options.ratios, input.aspectRatio, '16:9'),
+    aspectRatio: allowed<VideoRatio>(options.ratios, input.aspectRatio, model === seedance25FlashModel
+      ? 'adaptive'
+      : '16:9'),
     ...(options.resolutions.length && {
       resolution: allowed<VideoResolution>(options.resolutions, input.resolution, '720P'),
     }),

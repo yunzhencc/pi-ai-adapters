@@ -1,5 +1,6 @@
 import type { AbstractAgent } from '@ag-ui/client'
 import type { JSONContent } from '@tiptap/react'
+import type { ComposerDraft } from '../lib/composer-drafts'
 import type { ConversationRun } from './conversation-run'
 import type { CreationMode } from './creation-mode'
 import type { ArtifactPreview } from './generation-presentation'
@@ -9,21 +10,24 @@ import type { ImageSettings, VideoMode, VideoModelId, VideoSettings } from '@/sh
 import { useCopilotKit } from '@copilotkit/react-core/v2'
 import { useAgent } from '@copilotkit/react-core/v2/headless'
 import Placeholder from '@tiptap/extension-placeholder'
+import { EditorState } from '@tiptap/pm/state'
 import { useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { maxGenerationReferences, validVideoSource } from '@/shared/api'
 import { normalizeImageSettings, normalizeVideoSettings, selectVideoMode, videoCapabilities, videoModeOptions } from '@/shared/model'
 import { requestAutomaticTitle } from '../api/automatic-title'
 import { HistoryError, historyRequest } from '../api/history'
 import { requestMedia } from '../api/media'
-import { agentPrompt, generationDocument, generationPrompt, InlineDocument, InlineReference, inlineReferences, inlineSourceVideo, InlineVideo, promptText, referenceNode, sourceVideoNode } from '../lib/inline-reference'
+import { clearComposerDocument, deleteComposerDrafts, draftDocument, readComposerDraft, writeComposerDraft } from '../lib/composer-drafts'
+import { agentPrompt, generationDocument, generationPrompt, InlineDocument, InlineReference, inlineReferences, inlineSourceVideos, InlineVideo, PendingAttachment, promptText, referenceNode, sourceVideoNode } from '../lib/inline-reference'
 import { uploadReferences } from '../lib/upload-references'
+import { modeKeys } from './creation-mode'
 import { useConversationHistory } from './use-conversation-history'
 import { useThreadList } from './use-thread-list'
 
-const useComposer = create<{ hasText: boolean, references: string[], sourceVideo?: string }>(() => ({ hasText: false, references: [] }))
+const useComposer = create<{ hasText: boolean, references: string[], sourceVideos: string[] }>(() => ({ hasText: false, references: [], sourceVideos: [] }))
 
 function quoteRestriction(mode: CreationMode, model: VideoModelId, busy: boolean): string | undefined {
   if (busy)
@@ -34,17 +38,25 @@ function quoteRestriction(mode: CreationMode, model: VideoModelId, busy: boolean
     return '切换到支持参考图的视频模型后可引用图片'
 }
 
-function videoQuoteRestriction(mode: CreationMode, model: VideoModelId, busy: boolean, source?: string): string | undefined {
-  if (mode !== 'video' || !videoCapabilities(model).videoSource)
+function videoQuoteRestriction(mode: CreationMode, model: VideoModelId, busy: boolean, videoCount: number): string | undefined {
+  const { maxVideoReferences } = videoCapabilities(model)
+  if (mode !== 'video' || !maxVideoReferences)
     return '请选择支持视频输入的模型'
   if (busy)
     return '任务处理中'
-  if (source)
-    return '请先移除已添加的源视频'
+  if (videoCount >= maxVideoReferences)
+    return `最多添加 ${maxVideoReferences} 段视频`
 }
 
 function sessionIdFromUrl(): string | null {
   return new URLSearchParams(window.location.search).get('sessionId') || null
+}
+
+function historyDraftMode(id: string): CreationMode {
+  const state = window.history.state
+  return state?.draftThreadId === id && modeKeys.includes(state.draftMode)
+    ? state.draftMode
+    : 'agent'
 }
 
 export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
@@ -57,7 +69,8 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
     ? []
     : [threadId]))
   const activeThread = useRef(threadId)
-  const restoredDrafts = useRef(new Map<string, JSONContent>())
+  const activeDraft = useRef<{ key: string, value: ComposerDraft } | null>(null)
+  const [restoredDraftKey, setRestoredDraftKey] = useState<string>()
   const manualTitles = useRef(new Set<string>())
   const runs = useRef(new Map<string, ConversationRun>())
   const [conversationRuns, setConversationRuns] = useState<ReadonlyMap<string, ConversationRun>>(() => new Map())
@@ -71,7 +84,7 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
     ?? (openedTitle?.id === threadId
       ? openedTitle.title
       : '新对话')
-  const restored = restoredHistory === historyKey
+  const historyRestored = restoredHistory === historyKey
   const showingHistory = visibleHistoryThread === threadId
   const [navigationBusy, setNavigationBusy] = useState(false)
   const upload = useRef<AbortController | null>(null)
@@ -80,9 +93,11 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
   const busy = uploading || navigationBusy || activeRun?.pending === true
   const [error, setError] = useState('')
   const hasText = useComposer(state => state.hasText)
-  const [draftMode, setDraftMode] = useState<CreationMode>('agent')
+  const [draftMode, setDraftMode] = useState<CreationMode>(() => historyDraftMode(threadId))
   const [savedMode, setSavedMode] = useState<CreationMode | null>(null)
   const mode = savedMode ?? draftMode
+  const draftKey = `${threadId}:${mode}`
+  const restored = historyRestored && restoredDraftKey === draftKey
   const modelCatalog = catalogs[mode]
   const modelId = selectedModels[mode] ?? modelCatalog?.defaultId
   const model = modelCatalog?.models.find(item => item.id === modelId)
@@ -91,13 +106,14 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
   const imageSettings = imageModel && normalizeImageSettings(imageModel.capabilities, imageDraft)
   const videoModel = catalogs.video.models.find(item => item.id === selectedModels.video)?.id ?? catalogs.video.defaultId
   const references = useComposer(state => state.references)
-  const sourceVideo = useComposer(state => state.sourceVideo)
+  const sourceVideos = useComposer(state => state.sourceVideos)
+  const { maxVideoReferences } = videoCapabilities(videoModel)
   const [preferredVideoModes, setPreferredVideoModes] = useState<Record<string, VideoMode | undefined>>({})
   const preferredVideoMode = preferredVideoModes[threadId]
   function setPreferredVideoMode(value?: VideoMode): void {
     setPreferredVideoModes(previous => ({ ...previous, [threadId]: value }))
   }
-  const videoMode = selectVideoMode(videoModel, references.length, !!sourceVideo, preferredVideoMode)
+  const videoMode = selectVideoMode(videoModel, references.length, sourceVideos.length, preferredVideoMode)
   const [videoDraft, setVideoSettings] = useState<Partial<VideoSettings>>({})
   const videoSettings = normalizeVideoSettings(videoModel, videoDraft)
   const [artifactPreview, setArtifactPreview] = useState<ArtifactPreview>()
@@ -124,6 +140,9 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
         sessionId: () => activeThread.current,
       }),
       InlineDocument,
+      PendingAttachment.configure({
+        cancel: () => upload.current?.abort(),
+      }),
       Placeholder.configure({ placeholder: '描述你的想法，开始创作' }),
     ],
     immediatelyRender: false,
@@ -144,13 +163,125 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
         return true
       },
     },
-    onCreate: () => useComposer.setState({ hasText: false, references: [], sourceVideo: undefined }),
-    onUpdate: ({ editor }) => useComposer.setState({
-      hasText: Boolean(promptText(editor)),
-      references: inlineReferences(editor),
-      sourceVideo: inlineSourceVideo(editor.getJSON()),
-    }),
+    onCreate: () => useComposer.setState({ hasText: false, references: [], sourceVideos: [] }),
+    onUpdate: ({ editor }) => {
+      const document = editor.getJSON()
+      useComposer.setState({
+        hasText: Boolean(promptText(editor)),
+        references: inlineReferences(editor),
+        sourceVideos: inlineSourceVideos(document),
+      })
+      const draft = activeDraft.current
+      if (draft) {
+        const next = draftDocument(document)
+        if (JSON.stringify(next) !== JSON.stringify(draft.value.document))
+          saveDraft(draft.key, { ...draft.value, document: next })
+      }
+    },
   })
+
+  useLayoutEffect(() => {
+    editor?.setEditable(restored && !navigationBusy, false)
+  }, [editor, navigationBusy, restored])
+
+  function saveDraft(key: string, value: ComposerDraft): void {
+    activeDraft.current = { key, value }
+    const message = '无法保存本地草稿。'
+    void writeComposerDraft(key, value).then(() => {
+      if (activeDraft.current?.key === key) {
+        setError(error => error === message
+          ? ''
+          : error)
+      }
+    }).catch(() => {
+      if (activeDraft.current?.key === key)
+        setError(message)
+    })
+  }
+
+  async function restoreDraft(id: string, nextMode: CreationMode, isCurrent = () => true): Promise<boolean> {
+    if (!editor)
+      return false
+    const key = `${id}:${nextMode}`
+    let value: ComposerDraft = {}
+    try {
+      value = await readComposerDraft(key) ?? {}
+    }
+    catch {
+      if (isCurrent() && activeThread.current === id)
+        setError('无法读取本地草稿。')
+    }
+    if (!isCurrent() || activeThread.current !== id || editor.isDestroyed)
+      return false
+    activeDraft.current = null
+    const { schema, plugins } = editor.state
+    editor.view.updateState(EditorState.create({ schema, plugins }))
+    useComposer.setState({ hasText: false, references: [], sourceVideos: [] })
+    editor.chain()
+      .setContent(value.document ?? '')
+      .setMeta('addToHistory', false)
+      .run()
+    setSelectedModels(previous => ({ ...previous, [nextMode]: value.model }))
+    if (nextMode === 'image')
+      setImageSettings(value.image ?? {})
+    if (nextMode === 'video') {
+      setVideoSettings(value.video ?? {})
+      setPreferredVideoModes(previous => ({ ...previous, [id]: value.videoMode }))
+    }
+    activeDraft.current = { key, value }
+    setRestoredDraftKey(key)
+    return true
+  }
+
+  const restoreCurrentDraft = useEffectEvent(restoreDraft)
+  useEffect(() => {
+    if (!historyRestored || !editor || activeDraft.current?.key === draftKey)
+      return
+    let current = true
+    void restoreCurrentDraft(threadId, mode, () => current)
+    return () => {
+      current = false
+    }
+  }, [
+    draftKey,
+    editor,
+    historyRestored,
+    mode,
+    threadId,
+  ])
+
+  const persistSettings = useEffectEvent(() => {
+    const draft = activeDraft.current
+    if (!draft || draft.key !== draftKey || restoredDraftKey !== draftKey)
+      return
+    const value: ComposerDraft = {
+      document: draft.value.document,
+      model: selectedModels[mode],
+      ...(mode === 'image' && { image: imageDraft }),
+      ...(mode === 'video' && { video: videoDraft, videoMode: preferredVideoMode }),
+    }
+    if (JSON.stringify(value) !== JSON.stringify(draft.value))
+      saveDraft(draftKey, value)
+  })
+  useEffect(() => {
+    persistSettings()
+  }, [
+    draftKey,
+    restoredDraftKey,
+    mode,
+    selectedModels,
+    imageDraft,
+    videoDraft,
+    preferredVideoMode,
+  ])
+
+  const persistDraftRoute = useEffectEvent(() => {
+    if (isDraftThread && activeThread.current === threadId)
+      writeThreadUrl(threadId, 'replace')
+  })
+  useEffect(() => {
+    persistDraftRoute()
+  }, [threadId, draftMode, isDraftThread])
 
   const recoverDeletedThread = useEffectEvent((id: string) => {
     if (activeThread.current === id)
@@ -175,7 +306,6 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
           }, threadId)
           setOpenedTitle({ id: threadId, title: title ?? '新对话' })
           setSavedMode(mode)
-          setDraftMode(runs.current.get(threadId)?.mode ?? 'agent')
           setVisibleHistoryThread(threadId)
           setRestoredHistory(historyKey)
         }
@@ -211,24 +341,24 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
   }
 
   async function changeMode(nextMode: CreationMode): Promise<boolean> {
-    if (!restored || operating.current || runs.current.get(threadId)?.pending)
+    if (!restored || upload.current || operating.current || runs.current.get(threadId)?.pending)
       return false
     if (mode === nextMode)
       return true
-    if (savedMode === null) {
-      setDraftMode(nextMode)
-      return true
-    }
-    if (savedMode === 'agent' || nextMode === 'agent')
+    if (savedMode === 'agent' || (savedMode !== null && nextMode === 'agent'))
       return false
     operating.current = true
     setNavigationBusy(true)
     setError('')
     try {
-      await historyRequest('PUT', threadId, { mode: nextMode })
-      if (threadId !== activeThread.current)
+      if (savedMode !== null)
+        await historyRequest('PUT', threadId, { mode: nextMode })
+      if (!await restoreDraft(threadId, nextMode))
         return false
-      setSavedMode(nextMode)
+      if (savedMode === null)
+        setDraftMode(nextMode)
+      else
+        setSavedMode(nextMode)
       return true
     }
     catch (cause) {
@@ -279,11 +409,12 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
   }
 
   function clearSubmittedDraft(submitted: JSONContent | undefined): void {
-    const snapshot = JSON.stringify(submitted)
-    if (JSON.stringify(restoredDrafts.current.get(threadId)) === snapshot)
-      restoredDrafts.current.delete(threadId)
-    if (editor && activeThread.current === threadId && JSON.stringify(editor.getJSON()) === snapshot)
+    if (!submitted)
+      return
+    if (editor && activeDraft.current?.key === draftKey && JSON.stringify(editor.getJSON()) === JSON.stringify(submitted))
       editor.commands.clearContent()
+    else
+      void clearComposerDocument(draftKey, submitted).catch(() => {})
   }
 
   function quoteImage(file: string): void {
@@ -302,7 +433,7 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
     editor.chain().focus().setTextSelection(editor.state.selection.to).insertContent(referenceNode(file)).run()
   }
 
-  const videoQuoteUnavailable = videoQuoteRestriction(mode, videoModel, busy || !restored, sourceVideo)
+  const videoQuoteUnavailable = videoQuoteRestriction(mode, videoModel, busy || !restored, sourceVideos.length)
 
   function addSourceVideo(source: string): void {
     if (!editor || videoQuoteUnavailable)
@@ -324,7 +455,9 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
     setUploading(true)
     setError('')
     try {
-      await uploadReferences(editor, files, threadId, mode, controller, mode === 'video' && videoCapabilities(videoModel).videoSource === 'local-or-url')
+      await uploadReferences(editor, files, threadId, mode, controller, mode === 'video'
+        ? maxVideoReferences
+        : 0)
     }
     catch (cause) {
       if (!controller.signal.aborted) {
@@ -358,7 +491,7 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
           model,
           settings: videoSettings,
           videoMode,
-          ...(sourceVideo && { sourceVideo }),
+          ...(sourceVideos.length && { sourceVideos }),
         },
       }
     }
@@ -526,7 +659,7 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
     const content = editor && promptText(editor)
     if (!content || !restored || upload.current || operating.current || runs.current.get(threadId)?.pending)
       return
-    if (mode !== 'video' && inlineSourceVideo(editor.getJSON())) {
+    if (mode !== 'video' && inlineSourceVideos(editor.getJSON()).length) {
       setError('请移除源视频，或切换到视频生成。')
       return
     }
@@ -556,10 +689,14 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
     if (draftThreads.current.has(id)) {
       url.searchParams.delete('sessionId')
       state.draftThreadId = id
+      state.draftMode = id === threadId
+        ? draftMode
+        : 'agent'
     }
     else {
       url.searchParams.set('sessionId', id)
       delete state.draftThreadId
+      delete state.draftMode
     }
     if (navigation === 'push')
       window.history.pushState(state, '', url)
@@ -592,13 +729,14 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
     setUploading(false)
     closeArtifact(false)
     setError('')
-    const draft = editor?.getJSON()
-    if (editor && draft && !editor.isEmpty)
-      restoredDrafts.current.set(activeThread.current, draft)
-    else
-      restoredDrafts.current.delete(activeThread.current)
+    activeDraft.current = null
+    setRestoredDraftKey(undefined)
     activeThread.current = id
-    editor?.commands.setContent(restoredDrafts.current.get(id) ?? '')
+    setSavedMode(null)
+    setDraftMode(navigation === 'pop'
+      ? historyDraftMode(id)
+      : 'agent')
+    editor?.commands.clearContent()
     if (navigation !== 'pop')
       writeThreadUrl(id, navigation)
     setRestoredHistory(undefined)
@@ -636,7 +774,7 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
     if (id === activeThread.current)
       newThread('replace')
     draftThreads.current.delete(id)
-    restoredDrafts.current.delete(id)
+    void deleteComposerDrafts(modeKeys.map(mode => `${id}:${mode}`)).catch(() => {})
     manualTitles.current.delete(id)
     runs.current.delete(id)
     setConversationRuns(new Map(runs.current))
@@ -723,9 +861,10 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
         settings: videoSettings,
         onChange: setVideoSettings,
         mode: videoMode,
-        modes: videoModeOptions(videoModel, references.length, !!sourceVideo),
+        modes: videoModeOptions(videoModel, references.length, sourceVideos.length),
         selectMode: setPreferredVideoMode,
-        sourceVideo,
+        maxVideoReferences,
+        videoCount: sourceVideos.length,
       },
       changeMode,
       selectModel,

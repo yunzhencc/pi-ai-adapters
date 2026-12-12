@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { it, vi } from 'vitest'
-import { readHistory, saveMediaExchange } from '../src/server/history'
+import { readGenerations, readHistory, saveMediaExchange } from '../src/server/history'
 import { generateMedia, serveMedia } from '../src/server/media'
 import { getMediaFiles } from '../src/server/storage-config'
 import { normalizeVideoSettings, selectVideoMode, videoModeOptions } from '../src/shared/model'
@@ -164,13 +164,15 @@ it('retries video downloads and serves the saved MP4 with byte ranges', async ()
 
     const modelUrl = 'https://storage.example/video?signature=temporary'
     const sign = vi.spyOn(getMediaFiles().files, 'url').mockResolvedValue(modelUrl)
-    const seedance = (sessionId: string) => generateMedia(new Request(`http://localhost/api/videos?sessionId=${sessionId}`, {
+    const seedance = (sessionId: string, sourceVideos?: string[], videoMode: VideoMode = 'reference') => generateMedia(new Request(`http://localhost/api/videos?sessionId=${sessionId}`, {
       method: 'POST',
       body: JSON.stringify({
         model: 'bytedance/doubao-seedance-2-5-flash-261115',
         prompt: '继续这段视频',
-        sourceVideo: assistant.video,
-        videoMode: 'reference',
+        ...(sourceVideos
+          ? { sourceVideos }
+          : { sourceVideo: assistant.video }),
+        videoMode,
       }),
     }), 'video')
     assert.equal((await seedance('other')).status, 400)
@@ -186,6 +188,61 @@ it('retries video downloads and serves the saved MP4 with byte ranges', async ()
     ])
     assert.deepEqual(submit.mock.lastCall?.[0].videoUrls, [modelUrl])
     assert.equal(JSON.stringify(await continued.json()).includes(modelUrl), false)
+    const sources = ['https://example.com/reference.mov', assistant.video]
+    fetch.mockResolvedValueOnce(new Response(mp4))
+    const multi = await seedance('first', sources)
+    assert.equal(multi.status, 200)
+    assert.deepEqual(submit.mock.lastCall?.[0].videoUrls, [sources[0], modelUrl])
+    const { user: multiUser } = await multi.json()
+    const saved = readGenerations('first')[multiUser.id]?.input
+    assert.deepEqual(saved?.mode === 'video' && saved.sourceVideos, sources)
+    const beforeLimit = submit.mock.calls.length
+    assert.equal((await seedance('first', Array.from({ length: 6 }).fill(sources[0]))).status, 400)
+    assert.equal(submit.mock.calls.length, beforeLimit)
+
+    fetch.mockResolvedValueOnce(Response.json({ id: 'qvideo-extend' }))
+      .mockResolvedValueOnce(Response.json({
+        status: 'succeeded',
+        content: { video_url: 'https://aitoken-video.qnaigc.com/extended.mp4' },
+      }))
+      .mockResolvedValueOnce(new Response(mp4))
+    const extended = await seedance('first', sources, 'extend')
+    assert.equal(extended.status, 200)
+    const [endpoint, requestOptions] = fetch.mock.calls.at(-3)!
+    assert.equal(String(endpoint), 'https://api.qnaigc.com/v3/contents/generations/tasks')
+    assert.deepEqual(JSON.parse(requestOptions.body), {
+      model: 'bytedance/doubao-seedance-2-5-flash-261115',
+      content: [
+        { type: 'text', text: '继续这段视频' },
+        {
+          type: 'video_url',
+          role: 'reference_video',
+          video_url: { url: sources[0] },
+        },
+        {
+          type: 'video_url',
+          role: 'reference_video',
+          video_url: { url: modelUrl },
+        },
+      ],
+      ratio: 'adaptive',
+      duration: 5,
+      resolution: '720p',
+      generate_audio: true,
+      omni_reference_task_type: 'extend',
+    })
+    assert.equal((await seedance('first', sources, 'edit')).status, 400)
+    fetch.mockResolvedValueOnce(Response.json({ id: 'qvideo-edit' }))
+      .mockResolvedValueOnce(Response.json({
+        status: 'succeeded',
+        content: { video_url: 'https://aitoken-video.qnaigc.com/edited.mp4' },
+      }))
+      .mockResolvedValueOnce(new Response(mp4))
+    assert.equal((await seedance('first', [sources[0]], 'edit')).status, 200)
+    const editedPayload = JSON.parse(fetch.mock.calls.at(-3)![1].body)
+    assert.equal(editedPayload.omni_reference_task_type, 'edit')
+    assert.equal(editedPayload.ratio, 'adaptive')
+    assert.equal(editedPayload.duration, -1)
     sign.mockRestore()
   }
   finally {
@@ -196,21 +253,21 @@ it('retries video downloads and serves the saved MP4 with byte ranges', async ()
 })
 
 it('enables video modes from the selected model and attached media', () => {
-  const enabled = (images: number, hasVideo: boolean) => videoModeOptions('kling-video-o1', images, hasVideo)
+  const enabled = (images: number, videoCount: number) => videoModeOptions('kling-video-o1', images, videoCount)
     .filter(option => !option.reason)
     .map(option => option.mode)
-  assert.deepEqual(enabled(0, false), ['text'])
-  assert.deepEqual(enabled(1, false), ['reference', 'image', 'start-end'])
-  assert.deepEqual(enabled(2, false), ['reference', 'start-end'])
-  assert.deepEqual(enabled(4, false), ['reference'])
-  assert.deepEqual(enabled(0, true), ['reference', 'edit'])
-  assert.deepEqual(enabled(2, true), ['reference', 'edit'])
-  assert.equal(selectVideoMode('kling-video-o1', 0, true, 'edit'), 'edit')
-  assert.equal(selectVideoMode('kling-video-o1', 2, false, 'start-end'), 'start-end')
-  assert.equal(selectVideoMode('kling-video-o1', 1, false, 'start-end'), 'start-end')
-  assert.equal(selectVideoMode('alibaba/wan-3.0', 2, false, 'start-end'), 'reference')
-  assert.equal(selectVideoMode('alibaba/wan-3.0', 0, true), undefined)
-  assert.equal(selectVideoMode('kling-v2-6', 1, false), undefined)
+  assert.deepEqual(enabled(0, 0), ['text'])
+  assert.deepEqual(enabled(1, 0), ['reference', 'image', 'start-end'])
+  assert.deepEqual(enabled(2, 0), ['reference', 'start-end'])
+  assert.deepEqual(enabled(4, 0), ['reference'])
+  assert.deepEqual(enabled(0, 1), ['reference', 'edit'])
+  assert.deepEqual(enabled(2, 1), ['reference', 'edit'])
+  assert.equal(selectVideoMode('kling-video-o1', 0, 1, 'edit'), 'edit')
+  assert.equal(selectVideoMode('kling-video-o1', 2, 0, 'start-end'), 'start-end')
+  assert.equal(selectVideoMode('kling-video-o1', 1, 0, 'start-end'), 'start-end')
+  assert.equal(selectVideoMode('alibaba/wan-3.0', 2, 0, 'start-end'), 'reference')
+  assert.equal(selectVideoMode('alibaba/wan-3.0', 0, 1), undefined)
+  assert.equal(selectVideoMode('kling-v2-6', 1, 0), undefined)
 })
 
 it('submits O1 frames and video editing, preserves inputs for replay and checks source ownership', async () => {

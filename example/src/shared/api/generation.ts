@@ -12,6 +12,7 @@ export type GenerationInput = {
   mode: 'video'
   videoMode?: VideoMode
   sourceVideo?: string
+  sourceVideos?: string[]
   settings: VideoSettings
 })
 

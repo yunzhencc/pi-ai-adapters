@@ -44,8 +44,10 @@ it('validates uploads and resolves the stored bytes only in the uploading sessio
       Buffer.from(png, 'base64'),
     ]))
     assert.equal(uploaded.status, 200)
-    const { file } = await uploaded.json()
+    const { file, thumbnail: inlineThumbnail } = await uploaded.json()
     assert.match(file, /^[a-f0-9-]{36}\.png$/)
+    const readyPreview = await sharp(Buffer.from(inlineThumbnail, 'base64')).metadata()
+    assert.deepEqual([readyPreview.format, readyPreview.width, readyPreview.height], ['webp', 2, 2])
     const header = Buffer.from(png, 'base64')
     const limit = 20 * 1024 * 1024
     const largeUpload = await upload(new Blob([

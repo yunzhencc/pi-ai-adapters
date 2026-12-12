@@ -7,10 +7,10 @@ import type { ImageThumbnailSize } from '@/shared/model/image-thumbnail'
 import { Buffer } from 'node:buffer'
 import process from 'node:process'
 import { createQiniuImageClient, createQiniuImageProvider, createQiniuVideoClient, qiniuSeedance25FlashModel } from 'pi-ai-adapters/qiniu'
-import { createVolcengineImageClient, createVolcengineImageProvider } from 'pi-ai-adapters/volcengine'
+import { createVolcengineImageClient, createVolcengineImageProvider, createVolcengineVideoClient } from 'pi-ai-adapters/volcengine'
 import sharp from 'sharp'
 import { localVideoSource, maxGenerationReferences, maxReferenceFileBytes, maxSourceVideoBytes, validReferencePositions, validVideoSource } from '@/shared/api'
-import { imageCapabilities, isWanModel, klingImageModel, normalizeImageSettings, normalizeVideoSettings, videoModeOptions } from '@/shared/model'
+import { imageCapabilities, isWanModel, klingImageModel, normalizeImageSettings, normalizeVideoSettings, videoCapabilities, videoModeOptions } from '@/shared/model'
 import { imageThumbnailSizes, selectThumbnailSize, thumbnailName } from '@/shared/model/image-thumbnail'
 import { claimSessionMode, hasImageArtifact, hasStoredMedia, hasVideoArtifact, isDeletedThread, saveMediaExchange, saveUploadedMedia, trackThreadRun } from './history'
 import { deleteMediaObject, readMediaObject, signModelMediaObject, statMediaObject, writeMediaObject } from './media-storage'
@@ -132,6 +132,9 @@ export async function uploadReference(request: Request): Promise<Response> {
 
 async function storeUploadedMedia(threadId: string, kind: MediaKind, format: string, bytes: Buffer): Promise<Response> {
   const filename = `${crypto.randomUUID()}.${format}`
+  const preview = kind === 'image'
+    ? createImageThumbnail(bytes, 128).catch(() => undefined)
+    : undefined
   await writeMediaObject(kind, filename, bytes)
   try {
     saveUploadedMedia(threadId, filename, kind)
@@ -142,7 +145,11 @@ async function storeUploadedMedia(threadId: string, kind: MediaKind, format: str
       return Response.json({ error: '此对话已删除。' }, { status: 410 })
     throw error
   }
-  return Response.json({ file: filename })
+  const thumbnail = await preview
+  return Response.json({
+    file: filename,
+    thumbnail: thumbnail?.toString('base64'),
+  })
 }
 
 function mediaFormat(kind: MediaKind, filename: string): string | undefined {
@@ -150,6 +157,15 @@ function mediaFormat(kind: MediaKind, filename: string): string | undefined {
   return (kind === 'video') === (format === 'mp4' || format === 'mov')
     ? format
     : undefined
+}
+
+function createImageThumbnail(source: Buffer, size: ImageThumbnailSize): Promise<Buffer> {
+  return sharp(source).autoOrient().resize({
+    width: size,
+    height: size,
+    fit: 'inside',
+    withoutEnlargement: true,
+  }).webp().toBuffer()
 }
 
 const pendingThumbnails = new Map<string, Promise<void>>()
@@ -163,12 +179,7 @@ async function serveThumbnail(filename: string, size: ImageThumbnailSize): Promi
     if (!pending) {
       pending = (async () => {
         const source = await readMediaObject('image', filename)
-        const thumbnail = await sharp(source).autoOrient().resize({
-          width: size,
-          height: size,
-          fit: 'inside',
-          withoutEnlargement: true,
-        }).webp().toBuffer()
+        const thumbnail = await createImageThumbnail(source, size)
         if (hasStoredMedia('image', filename)) {
           await writeMediaObject('image', name, thumbnail)
           if (!hasStoredMedia('image', filename))
@@ -320,8 +331,8 @@ export async function resolveReferences(threadId: string, input: unknown, video 
 interface VideoSource {
   model: VideoModelId
   mode: VideoMode
-  source?: string
-  url?: string
+  sources: string[]
+  urls: string[]
 }
 
 function klingO1Input(settings: VideoSettings, prompt: string, images: string[], video: VideoSource): QiniuKlingO1VideoInput {
@@ -338,13 +349,13 @@ function klingO1Input(settings: VideoSettings, prompt: string, images: string[],
         tailImageUrl: images[1],
       }
     case 'reference':
-      return video.url
+      return video.urls[0]
         ? {
             type: 'video-reference',
             prompt,
             duration,
             aspectRatio,
-            videoUrl: video.url,
+            videoUrl: video.urls[0],
             imageUrls: images.length ? images : undefined,
           }
         : {
@@ -358,7 +369,7 @@ function klingO1Input(settings: VideoSettings, prompt: string, images: string[],
       return {
         type: 'video-edit',
         prompt,
-        videoUrl: video.url!,
+        videoUrl: video.urls[0]!,
         imageUrls: images.length ? images : undefined,
       }
     case 'text':
@@ -368,11 +379,13 @@ function klingO1Input(settings: VideoSettings, prompt: string, images: string[],
         duration,
         aspectRatio,
       }
+    case 'image-reference':
+    case 'extend':
+      throw new Error(`Kling O1 does not support mode ${video.mode}`)
   }
 }
 
 async function seedanceFlashResult(prompt: string, settings: VideoSettings, references: ResolvedReference[], apiKey: string, signal: AbortSignal, video: VideoSource): Promise<string> {
-  const client = createQiniuVideoClient({ apiKey, model: qiniuSeedance25FlashModel })
   const images = references.map(({ data, mimeType }) => `data:${mimeType};base64,${data}`)
   const { aspectRatio, duration, resolution, audio } = settings
   const options = {
@@ -383,10 +396,32 @@ async function seedanceFlashResult(prompt: string, settings: VideoSettings, refe
       : '720p' as const,
     generateAudio: audio,
   }
+  const submitOptions = { signal }
+  if (video.mode === 'edit' || video.mode === 'extend') {
+    const client = createVolcengineVideoClient({
+      apiKey,
+      endpoint: 'https://api.qnaigc.com/v3/contents/generations/tasks',
+      model: qiniuSeedance25FlashModel,
+    })
+    const ticket = await client.submit({
+      ...options,
+      type: 'reference',
+      taskType: video.mode,
+      duration: video.mode === 'edit'
+        ? -1
+        : duration,
+      aspectRatio: 'adaptive',
+      media: [
+        ...images.map(url => ({ type: 'image' as const, url })),
+        ...video.urls.map(url => ({ type: 'video' as const, url })),
+      ],
+    }, submitOptions)
+    return (await client.waitForResult(ticket, { signal, timeoutMs: 600_000 })).url
+  }
+  const client = createQiniuVideoClient({ apiKey, model: qiniuSeedance25FlashModel })
   const ratio = aspectRatio === 'adaptive'
     ? 'auto'
     : aspectRatio
-  const submitOptions = { signal }
   const ticket = video.mode === 'image' || video.mode === 'start-end'
     ? await client.submit({
         ...options,
@@ -394,14 +429,14 @@ async function seedanceFlashResult(prompt: string, settings: VideoSettings, refe
         imageUrl: images[0]!,
         tailImageUrl: images[1],
       }, submitOptions)
-    : video.mode === 'reference'
+    : video.mode === 'reference' || video.mode === 'image-reference'
       ? await client.submit({
           ...options,
           type: 'reference',
           aspectRatio: ratio,
           imageUrls: images.length ? images : undefined,
-          videoUrls: video.url
-            ? [video.url]
+          videoUrls: video.urls.length
+            ? video.urls
             : undefined,
         }, submitOptions)
       : await client.submit({ ...options, type: 'text', aspectRatio: ratio }, submitOptions)
@@ -564,32 +599,43 @@ async function resolveGenerationReferences(threadId: string, input: unknown, vid
   }
 }
 
-async function resolveVideoSource(threadId: string, model: VideoModelId | undefined, input: { videoMode?: unknown, sourceVideo?: unknown }, references: ResolvedReference[], prompt: string): Promise<VideoSource | Response | undefined> {
+async function resolveVideoSource(threadId: string, model: VideoModelId | undefined, input: { videoMode?: unknown, sourceVideo?: unknown, sourceVideos?: unknown }, references: ResolvedReference[], prompt: string): Promise<VideoSource | Response | undefined> {
   if (!model)
     return
-  const { sourceVideo } = input
+  const sources = input.sourceVideos === undefined
+    ? (input.sourceVideo === undefined
+        ? []
+        : [input.sourceVideo])
+    : input.sourceVideos
+  if (!Array.isArray(sources) || !sources.every(validVideoSource))
+    return Response.json({ error: '无效的视频附件。' }, { status: 400 })
+  const { maxVideoReferences } = videoCapabilities(model)
+  if (sources.length > maxVideoReferences)
+    return Response.json({ error: `所选模型最多接受 ${maxVideoReferences} 段视频。` }, { status: 400 })
   const mode = input.videoMode === undefined
-    ? (references.length || sourceVideo
+    ? (references.length || sources.length
         ? 'reference'
         : 'text')
     : input.videoMode
-  if (sourceVideo !== undefined && !validVideoSource(sourceVideo))
-    return Response.json({ error: '无效的源视频。' }, { status: 400 })
-  const option = videoModeOptions(model, references.length, !!sourceVideo).find(option => option.mode === mode)
+  const option = videoModeOptions(model, references.length, sources.length).find(option => option.mode === mode)
   if (!option || option.reason)
     return Response.json({ error: option?.reason ?? '所选模型不支持此视频模式。' }, { status: 400 })
 
-  const url = sourceVideo && await sourceVideoUrl(threadId, sourceVideo, model === qiniuSeedance25FlashModel)
-  if (url instanceof Response)
-    return url
+  const urls: string[] = []
+  for (const source of sources) {
+    const url = await sourceVideoUrl(threadId, source, model === qiniuSeedance25FlashModel)
+    if (url instanceof Response)
+      return url
+    urls.push(url)
+  }
   const bytes = references.reduce((total, reference) => total + reference.data.length + 64, Buffer.byteLength(JSON.stringify(prompt)))
-  if ((model === 'kling-video-o1' || model === qiniuSeedance25FlashModel) && bytes + (url?.length ?? 0) > 9_990_000)
+  if ((model === 'kling-video-o1' || model === qiniuSeedance25FlashModel) && bytes + urls.reduce((total, url) => total + url.length, 0) > 9_990_000)
     return Response.json({ error: '所选模型请求上限为 10 MB，请缩小素材或使用公网视频链接。' }, { status: 400 })
   return {
     model,
     mode: option.mode,
-    source: sourceVideo,
-    url,
+    sources,
+    urls,
   }
 }
 
@@ -691,6 +737,14 @@ function klingO1ReferencePrompt(prompt: string, positions: ReferencePosition[]):
   return result
 }
 
+function savedVideoSources(sources: string[] = []): { sourceVideo?: string, sourceVideos?: string[] } {
+  if (sources.length === 1)
+    return { sourceVideo: sources[0] }
+  return sources.length > 1
+    ? { sourceVideos: sources }
+    : {}
+}
+
 async function generateExchange(
   request: Request,
   threadId: string,
@@ -742,7 +796,7 @@ async function generateExchange(
           model: model.id,
           settings: settings as VideoSettings,
           videoMode: video?.mode,
-          sourceVideo: video?.source,
+          ...savedVideoSources(video?.sources),
         }
       : {
           mode: kind,

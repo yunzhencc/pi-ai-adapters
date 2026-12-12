@@ -10,11 +10,16 @@ import { mediaUrl } from './media-url'
 const name = 'imageReference'
 const documentName = 'documentReference'
 const videoName = 'videoReference'
+export const pendingAttachmentName = 'pendingAttachment'
+export const replacingPendingAttachment = 'replacingPendingAttachment'
+export const mediaChipClass = 'attachment-chip mx-0.5 mb-1 gap-[5px] bg-[#202123] pr-[5px] pl-[3px] align-middle'
+export const mediaThumbnailClass = 'relative block size-4 shrink-0 overflow-hidden rounded-sm bg-white/10'
+
 const caretStop = '\u200B'
 const documentIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 
 function isInlineAttachment(node: ProseMirrorNode | null): boolean {
-  return node?.type.name === name || node?.type.name === documentName || node?.type.name === videoName
+  return node?.type.name === name || node?.type.name === documentName || node?.type.name === videoName || node?.type.name === pendingAttachmentName
 }
 
 function stripCaretStops(text: string): string {
@@ -26,6 +31,26 @@ export function promptText(editor: Editor): string {
   return stripCaretStops(editor.getText({ blockSeparator: '\n' })).trim()
 }
 const localImage = /^[a-f0-9-]{36}\.(?:png|jpeg|webp|gif|avif)$/
+
+const uploadedThumbnails = new Map<string, HTMLImageElement>()
+
+export async function cacheUploadedThumbnail(sessionId: string, file: string, thumbnail: unknown): Promise<void> {
+  if (!localImage.test(file) || typeof thumbnail !== 'string' || !thumbnail || thumbnail.length > 100_000)
+    return
+  const image = new Image()
+  image.src = `data:image/webp;base64,${thumbnail}`
+  try {
+    await image.decode()
+  }
+  catch {
+    return
+  }
+  uploadedThumbnails.set(mediaUrl(sessionId, 'image', file, 128), image)
+  if (uploadedThumbnails.size > 64) {
+    const oldest = uploadedThumbnails.keys().next().value!
+    uploadedThumbnails.delete(oldest)
+  }
+}
 
 export function referenceNode(file: string, index?: number): JSONContent {
   return {
@@ -43,13 +68,15 @@ export function sourceVideoNode(source: string): JSONContent {
   }
 }
 
-export function inlineSourceVideo(doc: JSONContent): string | undefined {
+export function inlineSourceVideos(doc: JSONContent): string[] {
+  const sources: string[] = []
   for (const block of doc.content ?? []) {
     for (const node of block.content ?? []) {
       if (node.type === videoName && validVideoSource(node.attrs?.source))
-        return node.attrs.source
+        sources.push(node.attrs.source)
     }
   }
+  return sources
 }
 
 export function referenceVideoUrl(source: string, sessionId: string): string {
@@ -71,6 +98,7 @@ export const InlineVideo = Node.create({
   draggable: true,
   addAttributes() {
     return {
+      index: { default: 1, rendered: false },
       source: {
         default: '',
         rendered: false,
@@ -93,17 +121,18 @@ export const InlineVideo = Node.create({
   },
   renderHTML({ node }) {
     const source = String(node.attrs.source)
+    const label = `视频${node.attrs.index}`
     return [
       'span',
       {
-        'class': 'inline-video-reference attachment-chip editable-attachment mx-0.5 mb-1 gap-[5px] bg-[#202123] pr-[5px] pl-[3px] align-middle data-[preview-open=true]:border-[#0da7d5]',
+        'class': `inline-video-reference editable-attachment ${mediaChipClass} data-[preview-open=true]:border-[#0da7d5]`,
         'contenteditable': 'false',
         'data-source-video': source,
-        'aria-label': '视频1',
+        'aria-label': label,
       },
       [
         'span',
-        { class: 'relative block size-4 shrink-0 overflow-hidden rounded-sm bg-white/10' },
+        { class: mediaThumbnailClass },
         [
           'video',
           {
@@ -123,8 +152,64 @@ export const InlineVideo = Node.create({
           '▶',
         ],
       ],
-      ['span', '视频1'],
+      ['span', label],
     ]
+  },
+})
+
+export const PendingAttachment = Node.create({
+  name: pendingAttachmentName,
+  inline: true,
+  group: 'inline',
+  atom: true,
+  addOptions() {
+    return {
+      cancel: (): void => {},
+    }
+  },
+  addAttributes() {
+    return {
+      id: { default: '' },
+      kind: { default: 'image' },
+      index: { default: 1 },
+    }
+  },
+  renderHTML() {
+    // Pending uploads cannot be copied into another editor as attachments.
+    return ['span']
+  },
+  addNodeView() {
+    return ({ node }) => {
+      const { kind, index } = node.attrs
+      const dom = document.createElement('button')
+      dom.type = 'button'
+      dom.contentEditable = 'false'
+      dom.className = mediaChipClass
+      dom.title = '取消上传'
+      dom.onmousedown = event => event.preventDefault()
+      dom.onclick = () => this.options.cancel()
+      if (kind === 'document') {
+        dom.textContent = '正在解析文档… ×'
+        dom.setAttribute('aria-label', '取消上传附件')
+      }
+      else {
+        const label = `${kind === 'image'
+          ? '图片'
+          : '视频'}${index}`
+        const spinner = document.createElement('span')
+        spinner.className = mediaThumbnailClass
+        spinner.setAttribute('aria-hidden', 'true')
+        const ring = document.createElement('span')
+        ring.className = 'absolute inset-0 rounded-full border-2 border-white/20 border-t-white/85 motion-safe:animate-spin'
+        spinner.append(ring)
+        dom.append(spinner, label)
+        dom.setAttribute('aria-label', `${label}上传中，点击取消`)
+      }
+      return {
+        dom,
+        stopEvent: () => true,
+      }
+    }
   },
 })
 
@@ -208,6 +293,28 @@ export const InlineDocument = Node.create({
   },
 })
 
+function attachmentIndexes(files: string[]): (node: ProseMirrorNode) => number {
+  let videos = 0
+  let pendingVideos = 0
+  let pendingImages = 0
+  const images = new Set<string>()
+  return (node) => {
+    if (node.type.name === videoName)
+      return ++videos
+    if (node.type.name === name) {
+      images.add(node.attrs.file)
+      return files.indexOf(node.attrs.file) + 1
+    }
+    if (node.type.name === pendingAttachmentName) {
+      if (node.attrs.kind === 'image')
+        return images.size + ++pendingImages
+      if (node.attrs.kind === 'video')
+        return videos + ++pendingVideos
+    }
+    return 0
+  }
+}
+
 function orderedReferences(doc: JSONContent): string[] {
   const files = new Set<string>()
   for (const block of doc.content ?? []) {
@@ -283,7 +390,9 @@ function serializePrompt(doc: JSONContent, documents: DocumentAttachment[]): {
   }
 }
 
-export function generationDocument({ prompt, references = [], referencePositions, sourceVideo }: GenerationPrompt & { sourceVideo?: string }): JSONContent {
+export function generationDocument({ prompt, references = [], referencePositions, sourceVideo, sourceVideos = sourceVideo
+  ? [sourceVideo]
+  : [] }: GenerationPrompt & { sourceVideo?: string, sourceVideos?: string[] }): JSONContent {
   const paragraphs: JSONContent[] = []
   let content: JSONContent[] = []
   function appendText(value: string): void {
@@ -308,8 +417,7 @@ export function generationDocument({ prompt, references = [], referencePositions
   appendText(prompt.slice(cursor))
   if (!valid)
     content.push(...references.map((file, index) => referenceNode(file, index + 1)))
-  if (validVideoSource(sourceVideo))
-    content.push(sourceVideoNode(sourceVideo))
+  content.push(...sourceVideos.filter(validVideoSource).map(sourceVideoNode))
   paragraphs.push({ type: 'paragraph', content })
   return { type: 'doc', content: paragraphs }
 }
@@ -366,10 +474,11 @@ export const InlineReference = Node.create({
   renderHTML({ node }) {
     const label = `图片${node.attrs.index ?? 1}`
     const file = String(node.attrs.file)
+    const thumbnailUrl = mediaUrl(this.options.sessionId(), 'image', file, 128)
     return [
       'span',
       {
-        'class': 'inline-image-reference attachment-chip editable-attachment mx-0.5 mb-1 gap-[5px] bg-[#202123] pr-[5px] pl-[3px] align-middle data-[preview-open=true]:border-[#0da7d5]',
+        'class': `inline-image-reference editable-attachment ${mediaChipClass} data-[preview-open=true]:border-[#0da7d5]`,
         'data-reference-file': file,
         'contenteditable': 'false',
         'aria-label': label,
@@ -378,9 +487,8 @@ export const InlineReference = Node.create({
         'img',
         {
           class: 'block size-4 rounded-sm object-cover',
-          src: mediaUrl(this.options.sessionId(), 'image', file, 128),
+          src: uploadedThumbnails.get(thumbnailUrl)?.src ?? thumbnailUrl,
           alt: '',
-          decoding: 'async',
           draggable: 'false',
         },
       ],
@@ -421,9 +529,9 @@ export const InlineReference = Node.create({
           },
         },
         appendTransaction(transactions, _old, state) {
-          if (!transactions.some(transaction => transaction.docChanged))
+          if (!transactions.some(transaction => transaction.docChanged && !transaction.getMeta(replacingPendingAttachment)))
             return null
-          const files = orderedReferences(state.doc.toJSON())
+          const indexOf = attachmentIndexes(orderedReferences(state.doc.toJSON()))
           const tr = state.tr
           const edits: { from: number, to: number, text: string }[] = []
           state.doc.descendants((block, position) => {
@@ -435,7 +543,7 @@ export const InlineReference = Node.create({
               const previous = block.maybeChild(childIndex - 1)
               const next = block.maybeChild(childIndex + 1)
               if (isInlineAttachment(node)) {
-                const index = files.indexOf(node.attrs.file) + 1
+                const index = indexOf(node)
                 if (index > 0 && node.attrs.index !== index)
                   tr.setNodeAttribute(from, 'index', index)
                 if (!next?.isText && next?.type.name !== 'hardBreak')
