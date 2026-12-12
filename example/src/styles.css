@@ -31,6 +31,11 @@ textarea {
   -webkit-user-select: text;
   user-select: text;
 }
+
+:is(button, [role="button"], a):is(:focus, :focus-visible) {
+  outline: none !important;
+  box-shadow: none;
+}
 .playground {
   --column: 880px;
   --gutter: clamp(16px, 3vw, 36px);
