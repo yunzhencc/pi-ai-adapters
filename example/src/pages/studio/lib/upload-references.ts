@@ -1,7 +1,10 @@
 import type { Editor, JSONContent } from '@tiptap/react'
 import { TextSelection } from '@tiptap/pm/state'
 import { maxGenerationReferences, maxReferenceFileBytes, maxSourceVideoBytes } from '@/shared/api'
-import { cacheUploadedThumbnail, documentReferenceNode, inlineDocuments, inlineReferences, inlineSourceVideos, pendingAttachmentName, referenceNode, replacingPendingAttachment, sourceVideoNode } from './inline-reference'
+import { cacheUploadedThumbnail, documentReferenceNode, inlineDocuments, inlineReferences, inlineSourceVideos, pendingAttachmentName, referenceNode, replacingPendingAttachment, sourceVideoNode, videoPosterUrl } from './inline-reference'
+
+import { mediaUrl } from './media-url'
+import { captureVideoPoster } from './video-poster'
 
 export const documentFileAccept = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.markdown,.rtf'
 const documentExtensions = new Set(documentFileAccept.split(','))
@@ -14,6 +17,12 @@ interface AttachmentUpload {
 async function uploadAttachment({ file, kind }: AttachmentUpload, threadId: string, mode: string, signal: AbortSignal): Promise<JSONContent> {
   const form = new FormData()
   form.append('file', file)
+  if (kind === 'video') {
+    const poster = await captureVideoPoster(file, signal)
+    signal.throwIfAborted()
+    if (poster)
+      form.append('poster', poster, 'poster.webp')
+  }
   const response = await fetch(`/api/uploads?sessionId=${encodeURIComponent(threadId)}&mode=${mode}${kind === 'image'
     ? ''
     : `&kind=${kind}`}`, {
@@ -26,11 +35,15 @@ async function uploadAttachment({ file, kind }: AttachmentUpload, threadId: stri
     throw new Error(result.error || '附件上传失败。')
   if (kind === 'document')
     return documentReferenceNode({ id: result.id, name: result.name })
-  if (kind === 'video')
-    return sourceVideoNode(result.file)
-  if (!signal.aborted)
-    await cacheUploadedThumbnail(threadId, result.file, result.thumbnail)
-  return referenceNode(result.file, undefined, mode === 'agent' ? file.name : undefined)
+  if (!signal.aborted) {
+    const thumbnailUrl = kind === 'video'
+      ? videoPosterUrl(threadId, result.file)
+      : mediaUrl(threadId, 'image', result.file, 128)
+    await cacheUploadedThumbnail(thumbnailUrl, result.thumbnail)
+  }
+  return kind === 'video'
+    ? sourceVideoNode(result.file, Boolean(result.thumbnail))
+    : referenceNode(result.file, undefined, mode === 'agent' ? file.name : undefined)
 }
 
 function validateAttachmentCounts(editor: Editor, images: number, documents: number, videos: number, videoLimit: number, imageLimit: number): void {
@@ -67,6 +80,7 @@ export async function uploadReferences(editor: Editor, files: File[], threadId: 
     node: editor.schema.nodes[pendingAttachmentName]!.create({
       id: crypto.randomUUID(),
       kind: upload.kind,
+      filename: mode === 'agent' && upload.kind === 'image' ? upload.file.name : null,
     }),
   }))
   function positionOf(id: string): number | undefined {
@@ -80,7 +94,6 @@ export async function uploadReferences(editor: Editor, files: File[], threadId: 
   function removePending(): void {
     if (editor.isDestroyed)
       return
-      filename: mode === 'agent' && upload.kind === 'image' ? upload.file.name : null,
     const ids = new Set(pending.map(({ node }) => node.attrs.id))
     const tr = editor.state.tr
     editor.state.doc.descendants((node, pos) => {

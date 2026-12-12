@@ -127,14 +127,17 @@ export async function uploadReference(request: Request): Promise<Response> {
   if (kind === 'image' && ['video', 'agent'].includes(query.get('mode') ?? '') && !['png', 'jpeg', 'webp'].includes(format))
     return Response.json({ error: '参考图片须为 PNG、JPEG 或 WebP。' }, { status: 415 })
 
-  return storeUploadedMedia(threadId, kind, format, bytes)
+  const poster = kind === 'video'
+    ? form.get('poster')
+    : null
+  return storeUploadedMedia(threadId, kind, format, bytes, poster)
 }
 
-async function storeUploadedMedia(threadId: string, kind: MediaKind, format: string, bytes: Buffer): Promise<Response> {
+async function storeUploadedMedia(threadId: string, kind: MediaKind, format: string, bytes: Buffer, poster: FormDataEntryValue | null): Promise<Response> {
   const filename = `${crypto.randomUUID()}.${format}`
   const preview = kind === 'image'
     ? createImageThumbnail(bytes, 128).catch(() => undefined)
-    : undefined
+    : readUploadedPoster(poster)
   await writeMediaObject(kind, filename, bytes)
   try {
     saveUploadedMedia(threadId, filename, kind)
@@ -145,11 +148,46 @@ async function storeUploadedMedia(threadId: string, kind: MediaKind, format: str
       return Response.json({ error: '此对话已删除。' }, { status: 410 })
     throw error
   }
-  const thumbnail = await preview
+  let thumbnail = await preview
+  if (kind === 'video' && thumbnail)
+    thumbnail = await saveVideoPoster(filename, thumbnail)
   return Response.json({
     file: filename,
     thumbnail: thumbnail?.toString('base64'),
   })
+}
+
+function videoPosterName(filename: string): string {
+  return `${filename}.poster.webp`
+}
+
+async function readUploadedPoster(poster: FormDataEntryValue | null): Promise<Buffer | undefined> {
+  if (!(poster instanceof Blob) || poster.size > 32 * 1024)
+    return
+  try {
+    const bytes = Buffer.from(await poster.arrayBuffer())
+    const image = sharp(bytes, { limitInputPixels: 128 * 128 })
+    const { width, height, format } = await image.metadata()
+    if (!width || !height || width > 128 || height > 128 || (format !== 'webp' && format !== 'png'))
+      return
+    return await image.webp().toBuffer()
+  }
+  catch {
+    return undefined
+  }
+}
+
+async function saveVideoPoster(filename: string, poster: Buffer): Promise<Buffer | undefined> {
+  const name = videoPosterName(filename)
+  try {
+    await writeMediaObject('video', name, poster, 'image/webp')
+    if (hasStoredMedia('video', filename))
+      return poster
+    await deleteMediaObject('video', name)
+  }
+  catch {
+    return undefined
+  }
 }
 
 function mediaFormat(kind: MediaKind, filename: string): string | undefined {
@@ -193,6 +231,10 @@ async function serveThumbnail(filename: string, size: ImageThumbnailSize): Promi
   }
   if (!bytes)
     return new Response(null, { status: 404 })
+  return thumbnailResponse(bytes)
+}
+
+function thumbnailResponse(bytes: Buffer): Response {
   return new Response(new Uint8Array(bytes), {
     headers: {
       'Content-Type': 'image/webp',
@@ -222,7 +264,10 @@ export async function removeThreadMedia(files: ThreadMediaFile[]): Promise<void>
           `${filename}.chip.webp`,
           `${filename}.preview.webp`,
         ]
-      : [filename]
+      : [
+          filename,
+          videoPosterName(filename),
+        ]
     return names.map(name => deleteMediaObject(kind, name))
   }))
 }
@@ -242,6 +287,15 @@ function requestedThumbnail(kind: MediaKind, params: URLSearchParams): ImageThum
   }
 }
 
+async function serveVideoPoster(filename: string): Promise<Response> {
+  const poster = await readMediaObject('video', videoPosterName(filename)).catch(() => null)
+  return poster
+    ? thumbnailResponse(poster)
+    : new Response(null, { status: 404 })
+}
+
+const mimeSubtypes: Partial<Record<string, string>> = { mov: 'quicktime' }
+
 export async function serveMedia(request: Request, kind: MediaKind = 'image'): Promise<Response> {
   const params = new URL(request.url).searchParams
   const filename = params.get('file') ?? ''
@@ -252,16 +306,15 @@ export async function serveMedia(request: Request, kind: MediaKind = 'image'): P
     : hasVideoArtifact(threadId, filename))) {
     return new Response(null, { status: 404 })
   }
+  if (kind === 'video' && params.get('variant') === 'poster')
+    return serveVideoPoster(filename)
   const thumbnail = requestedThumbnail(kind, params)
   if (thumbnail === null)
     return new Response(null, { status: 400 })
   if (thumbnail)
     return serveThumbnail(filename, thumbnail)
-  const contentType = format === 'mov'
-    ? 'video/quicktime'
-    : `${kind}/${format}`
   const headers = new Headers({
-    'Content-Type': contentType,
+    'Content-Type': `${kind}/${mimeSubtypes[format] ?? format}`,
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'private, no-store',
     'Cross-Origin-Resource-Policy': 'same-origin',
@@ -621,6 +674,10 @@ async function resolveVideoSource(threadId: string, model: VideoModelId | undefi
   if (!option || option.reason)
     return Response.json({ error: option?.reason ?? '所选模型不支持此视频模式。' }, { status: 400 })
 
+  const restriction = videoSubmitRestriction(option.mode, sources.length)
+  if (restriction)
+    return Response.json({ error: restriction }, { status: 400 })
+
   const urls: string[] = []
   const ignoreVideos = model === qiniuSeedance25FlashModel
     && (mode === 'image' || mode === 'start-end' || mode === 'image-reference')
@@ -676,10 +733,6 @@ export async function generateMedia(request: Request, kind: MediaKind = 'image')
     ? mediaModels[kind].defaultId
     : input.model
   const videoModel = kind === 'video'
-  const restriction = videoSubmitRestriction(option.mode, sources.length)
-  if (restriction)
-    return Response.json({ error: restriction }, { status: 400 })
-
     ? videoModels.find(item => item.id === requestedModel)
     : undefined
   const model = kind === 'video'

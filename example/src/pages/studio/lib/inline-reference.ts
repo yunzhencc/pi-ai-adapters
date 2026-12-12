@@ -34,8 +34,8 @@ const localImage = /^[a-f0-9-]{36}\.(?:png|jpeg|webp|gif|avif)$/
 
 const uploadedThumbnails = new Map<string, HTMLImageElement>()
 
-export async function cacheUploadedThumbnail(sessionId: string, file: string, thumbnail: unknown): Promise<void> {
-  if (!localImage.test(file) || typeof thumbnail !== 'string' || !thumbnail || thumbnail.length > 100_000)
+export async function cacheUploadedThumbnail(url: string, thumbnail: unknown): Promise<void> {
+  if (typeof thumbnail !== 'string' || !thumbnail || thumbnail.length > 100_000)
     return
   const image = new Image()
   image.src = `data:image/webp;base64,${thumbnail}`
@@ -45,7 +45,7 @@ export async function cacheUploadedThumbnail(sessionId: string, file: string, th
   catch {
     return
   }
-  uploadedThumbnails.set(mediaUrl(sessionId, 'image', file, 128), image)
+  uploadedThumbnails.set(url, image)
   if (uploadedThumbnails.size > 64) {
     const oldest = uploadedThumbnails.keys().next().value!
     uploadedThumbnails.delete(oldest)
@@ -63,10 +63,10 @@ export function referenceNode(file: string, index?: number, filename?: string): 
   }
 }
 
-export function sourceVideoNode(source: string): JSONContent {
+export function sourceVideoNode(source: string, poster = false): JSONContent {
   return {
     type: videoName,
-    attrs: { source },
+    attrs: { source, poster },
   }
 }
 
@@ -79,6 +79,10 @@ export function inlineSourceVideos(doc: JSONContent): string[] {
     }
   }
   return sources
+}
+
+export function videoPosterUrl(sessionId: string, source: string): string {
+  return `${mediaUrl(sessionId, 'video', source)}&variant=poster`
 }
 
 export function referenceVideoUrl(source: string, sessionId: string): string {
@@ -101,6 +105,11 @@ export const InlineVideo = Node.create({
   addAttributes() {
     return {
       index: { default: 1, rendered: false },
+      poster: {
+        default: false,
+        rendered: false,
+        parseHTML: element => element.hasAttribute('data-video-poster'),
+      },
       source: {
         default: '',
         rendered: false,
@@ -124,30 +133,44 @@ export const InlineVideo = Node.create({
   renderHTML({ node }) {
     const source = String(node.attrs.source)
     const label = `视频${node.attrs.index}`
+    const poster = node.attrs.poster && localVideoSource.test(source)
+      ? videoPosterUrl(this.options.sessionId(), source)
+      : undefined
     return [
       'span',
       {
         'class': `inline-video-reference editable-attachment ${mediaChipClass} data-[preview-open=true]:border-[#0da7d5]`,
         'contenteditable': 'false',
         'data-source-video': source,
+        'data-video-poster': poster ? '' : null,
         'aria-label': label,
       },
       [
         'span',
         { class: mediaThumbnailClass },
-        [
-          'video',
-          {
-            class: 'pointer-events-none size-full object-cover',
-            src: validVideoSource(source)
-              ? referenceVideoUrl(source, this.options.sessionId())
-              : null,
-            muted: '',
-            playsinline: '',
-            preload: 'metadata',
-            draggable: 'false',
-          },
-        ],
+        poster
+          ? [
+              'img',
+              {
+                class: 'pointer-events-none size-full object-cover',
+                src: uploadedThumbnails.get(poster)?.src ?? poster,
+                alt: '',
+                draggable: 'false',
+              },
+            ]
+          : [
+              'video',
+              {
+                class: 'pointer-events-none size-full object-cover',
+                src: validVideoSource(source)
+                  ? referenceVideoUrl(source, this.options.sessionId())
+                  : null,
+                muted: '',
+                playsinline: '',
+                preload: 'metadata',
+                draggable: 'false',
+              },
+            ],
         [
           'span',
           { 'class': 'pointer-events-none absolute inset-0 grid place-items-center bg-black/30 text-[9px] leading-none text-white', 'aria-hidden': 'true' },
@@ -174,6 +197,7 @@ export const PendingAttachment = Node.create({
       id: { default: '' },
       kind: { default: 'image' },
       index: { default: 1 },
+      filename: { default: null },
     }
   },
   renderHTML() {
@@ -197,7 +221,6 @@ export const PendingAttachment = Node.create({
       else {
         const label = filename || `${kind === 'image'
           ? '图片'
-      filename: { default: null },
           : '视频'}${index}`
         const spinner = document.createElement('span')
         spinner.className = mediaThumbnailClass
@@ -425,7 +448,7 @@ export function generationDocument({ prompt, references = [], referencePositions
   appendText(prompt.slice(cursor))
   if (!valid)
     content.push(...references.map((file, index) => referenceNode(file, index + 1)))
-  content.push(...sourceVideos.filter(validVideoSource).map(sourceVideoNode))
+  content.push(...sourceVideos.filter(validVideoSource).map(source => sourceVideoNode(source)))
   paragraphs.push({ type: 'paragraph', content })
   return { type: 'doc', content: paragraphs }
 }
@@ -464,6 +487,11 @@ export const InlineReference = Node.create({
         rendered: false,
       },
       index: { default: null, rendered: false },
+      filename: {
+        default: null,
+        parseHTML: element => element.getAttribute('data-reference-filename'),
+        rendered: false,
+      },
     }
   },
   parseHTML() {
@@ -488,12 +516,8 @@ export const InlineReference = Node.create({
       'span',
       {
         'class': `inline-image-reference editable-attachment ${mediaChipClass} data-[preview-open=true]:border-[#0da7d5]${filename ? ' max-w-[min(calc(100%_-_4px),240px)]' : ''}`,
-      filename: {
-        default: null,
-        parseHTML: element => element.getAttribute('data-reference-filename'),
-        rendered: false,
-      },
         'data-reference-file': file,
+        ...(filename && { 'data-reference-filename': filename, title: filename }),
         'contenteditable': 'false',
         'aria-label': label,
       },
@@ -517,7 +541,6 @@ export const InlineReference = Node.create({
             const { selection, doc } = view.state
             if (!selection.empty || event.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey)
               return false
-        ...(filename && { 'data-reference-filename': filename, title: filename }),
             const { $from } = selection
             const { pos, nodeBefore, nodeAfter } = $from
             const afterStop = nodeBefore?.text === caretStop

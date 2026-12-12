@@ -276,7 +276,7 @@ it('submits O1 frames and video editing, preserves inputs for replay and checks 
   vi.stubEnv('QINIU_API_KEY', 'test-key')
   vi.resetModules()
   const { deleteThread, readGenerations } = await import('../src/server/history')
-  const { generateMedia, uploadReference } = await import('../src/server/media')
+  const { generateMedia, serveMedia, uploadReference } = await import('../src/server/media')
   const sourceBytes = Buffer.from('000000106674797069736f6d00000000', 'hex')
   const fetch = vi.fn(async () => new Response(new Uint8Array(sourceBytes)))
   vi.stubGlobal('fetch', fetch)
@@ -287,9 +287,23 @@ it('submits O1 frames and video editing, preserves inputs for replay and checks 
   const upload = async (kind: 'image' | 'video', file: File) => {
     const body = new FormData()
     body.set('file', file)
+    if (kind === 'video') {
+      body.set('poster', new Blob([
+        Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAE0lEQVQImWP4z8DwnwGM/zMwAAAf7gP9qS/A4gAAAABJRU5ErkJggg==', 'base64'),
+      ]), 'poster.png')
+    }
     const response = await uploadReference(new Request(`http://localhost/api/uploads?sessionId=o1&mode=video&kind=${kind}`, { method: 'POST', body }))
     assert.equal(response.status, 200)
-    return (await response.json()).file as string
+    const { file: filename, thumbnail } = await response.json()
+    if (kind === 'video') {
+      const posterUrl = `http://localhost/api/videos?sessionId=o1&file=${filename}&variant=poster`
+      const poster = await serveMedia(new Request(posterUrl), 'video')
+      assert.equal(poster.status, 200)
+      assert.equal(poster.headers.get('content-type'), 'image/webp')
+      assert.equal(Buffer.from(await poster.arrayBuffer()).toString('base64'), thumbnail)
+      assert.equal((await serveMedia(new Request(posterUrl.replace('sessionId=o1', 'sessionId=other')), 'video')).status, 404)
+    }
+    return filename as string
   }
   const run = (videoMode: VideoMode, args: { references?: string[], sourceVideo?: string } = {}, sessionId = 'o1') => generateMedia(new Request(`http://localhost/api/videos?sessionId=${sessionId}`, {
     method: 'POST',
