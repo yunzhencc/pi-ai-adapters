@@ -10,7 +10,7 @@ import { createQiniuImageClient, createQiniuImageProvider, createQiniuVideoClien
 import { createVolcengineImageClient, createVolcengineImageProvider, createVolcengineVideoClient } from 'pi-ai-adapters/volcengine'
 import sharp from 'sharp'
 import { localVideoSource, maxGenerationReferences, maxReferenceFileBytes, maxSourceVideoBytes, validReferencePositions, validVideoSource } from '@/shared/api'
-import { imageCapabilities, isWanModel, klingImageModel, normalizeImageSettings, normalizeVideoSettings, videoCapabilities, videoModeOptions } from '@/shared/model'
+import { imageCapabilities, isWanModel, klingImageModel, normalizeImageSettings, normalizeVideoSettings, videoCapabilities, videoModeOptions, videoSubmitRestriction } from '@/shared/model'
 import { imageThumbnailSizes, selectThumbnailSize, thumbnailName } from '@/shared/model/image-thumbnail'
 import { claimSessionMode, hasImageArtifact, hasStoredMedia, hasVideoArtifact, isDeletedThread, saveMediaExchange, saveUploadedMedia, trackThreadRun } from './history'
 import { deleteMediaObject, readMediaObject, signModelMediaObject, statMediaObject, writeMediaObject } from './media-storage'
@@ -305,11 +305,11 @@ interface ResolvedReference {
   mimeType: string
 }
 
-export async function resolveReferences(threadId: string, input: unknown, video = false): Promise<ResolvedReference[]> {
+export async function resolveReferences(threadId: string, input: unknown, video = false, imageLimit = maxGenerationReferences): Promise<ResolvedReference[]> {
   if (input === undefined)
     return []
-  if (!Array.isArray(input) || input.length > maxGenerationReferences)
-    throw new Error(`最多引用 ${maxGenerationReferences} 张图片。`)
+  if (!Array.isArray(input) || input.length > imageLimit)
+    throw new Error(`最多引用 ${imageLimit} 张图片。`)
 
   const references: ResolvedReference[] = []
   for (const filename of new Set(input)) {
@@ -435,7 +435,7 @@ async function seedanceFlashResult(prompt: string, settings: VideoSettings, refe
           type: 'reference',
           aspectRatio: ratio,
           imageUrls: images.length ? images : undefined,
-          videoUrls: video.urls.length
+          videoUrls: video.mode === 'reference' && video.urls.length
             ? video.urls
             : undefined,
         }, submitOptions)
@@ -588,7 +588,7 @@ function readSettings<Settings extends ImageSettings | VideoSettings>(
 
 async function resolveGenerationReferences(threadId: string, input: unknown, videoModel: VideoModelId | undefined): Promise<ResolvedReference[] | Response> {
   try {
-    return await resolveReferences(threadId, input, videoModel !== undefined)
+    return await resolveReferences(threadId, input, videoModel !== undefined, videoModel ? videoCapabilities(videoModel).maxImageReferences : undefined)
   }
   catch (error) {
     return Response.json({
@@ -622,7 +622,9 @@ async function resolveVideoSource(threadId: string, model: VideoModelId | undefi
     return Response.json({ error: option?.reason ?? '所选模型不支持此视频模式。' }, { status: 400 })
 
   const urls: string[] = []
-  for (const source of sources) {
+  const ignoreVideos = model === qiniuSeedance25FlashModel
+    && (mode === 'image' || mode === 'start-end' || mode === 'image-reference')
+  for (const source of ignoreVideos ? [] : sources) {
     const url = await sourceVideoUrl(threadId, source, model === qiniuSeedance25FlashModel)
     if (url instanceof Response)
       return url
@@ -674,6 +676,10 @@ export async function generateMedia(request: Request, kind: MediaKind = 'image')
     ? mediaModels[kind].defaultId
     : input.model
   const videoModel = kind === 'video'
+  const restriction = videoSubmitRestriction(option.mode, sources.length)
+  if (restriction)
+    return Response.json({ error: restriction }, { status: 400 })
+
     ? videoModels.find(item => item.id === requestedModel)
     : undefined
   const model = kind === 'video'

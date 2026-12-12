@@ -30,12 +30,12 @@ async function uploadAttachment({ file, kind }: AttachmentUpload, threadId: stri
     return sourceVideoNode(result.file)
   if (!signal.aborted)
     await cacheUploadedThumbnail(threadId, result.file, result.thumbnail)
-  return referenceNode(result.file)
+  return referenceNode(result.file, undefined, mode === 'agent' ? file.name : undefined)
 }
 
-function validateAttachmentCounts(editor: Editor, images: number, documents: number, videos: number, videoLimit: number): void {
-  if (images > 0 && inlineReferences(editor).length + images > maxGenerationReferences)
-    throw new Error(`最多引用 ${maxGenerationReferences} 张图片。`)
+function validateAttachmentCounts(editor: Editor, images: number, documents: number, videos: number, videoLimit: number, imageLimit: number): void {
+  if (images > 0 && inlineReferences(editor).length + images > imageLimit)
+    throw new Error(`最多引用 ${imageLimit} 张图片。`)
   if (documents > 0 && inlineDocuments(editor.getJSON()).length + documents > 8)
     throw new Error('每条消息最多附 8 份文档。')
   if (videos && inlineSourceVideos(editor.getJSON()).length + videos > videoLimit) {
@@ -45,7 +45,7 @@ function validateAttachmentCounts(editor: Editor, images: number, documents: num
   }
 }
 
-export async function uploadReferences(editor: Editor, files: File[], threadId: string, mode: 'agent' | 'image' | 'video', controller: AbortController, videoLimit = 0): Promise<void> {
+export async function uploadReferences(editor: Editor, files: File[], threadId: string, mode: 'agent' | 'image' | 'video', controller: AbortController, videoLimit = 0, imageLimit = maxGenerationReferences): Promise<void> {
   const uploads = files.map((file): AttachmentUpload => {
     const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
     if (mode === 'agent' && documentExtensions.has(extension))
@@ -56,7 +56,7 @@ export async function uploadReferences(editor: Editor, files: File[], threadId: 
   })
   const images = uploads.filter(upload => upload.kind === 'image')
   const videos = uploads.filter(upload => upload.kind === 'video')
-  validateAttachmentCounts(editor, images.length, uploads.length - images.length - videos.length, videos.length, videoLimit)
+  validateAttachmentCounts(editor, images.length, uploads.length - images.length - videos.length, videos.length, videoLimit, imageLimit)
   if (images.some(({ file }) => file.size > maxReferenceFileBytes))
     throw new Error('单张参考图片不能超过 20 MB。')
   if (videos.some(({ file }) => file.size > maxSourceVideoBytes))
@@ -80,6 +80,7 @@ export async function uploadReferences(editor: Editor, files: File[], threadId: 
   function removePending(): void {
     if (editor.isDestroyed)
       return
+      filename: mode === 'agent' && upload.kind === 'image' ? upload.file.name : null,
     const ids = new Set(pending.map(({ node }) => node.attrs.id))
     const tr = editor.state.tr
     editor.state.doc.descendants((node, pos) => {
@@ -114,7 +115,7 @@ export async function uploadReferences(editor: Editor, files: File[], threadId: 
       const position = positionOf(node.attrs.id)
       if (position === undefined)
         continue
-      validateAttachmentCounts(editor, Number(upload.kind === 'image'), Number(upload.kind === 'document'), Number(upload.kind === 'video'), videoLimit)
+      validateAttachmentCounts(editor, Number(upload.kind === 'image'), Number(upload.kind === 'document'), Number(upload.kind === 'video'), videoLimit, imageLimit)
       const ready = editor.schema.nodeFromJSON(content)
       // Keep the temporary node out of undo history. Undoing the ready attachment removes it.
       editor.view.dispatch(editor.state.tr.delete(position, position + node.nodeSize)

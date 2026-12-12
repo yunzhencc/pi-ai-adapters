@@ -52,12 +52,14 @@ export async function cacheUploadedThumbnail(sessionId: string, file: string, th
   }
 }
 
-export function referenceNode(file: string, index?: number): JSONContent {
+export function referenceNode(file: string, index?: number, filename?: string): JSONContent {
   return {
     type: name,
-    attrs: index === undefined
-      ? { file }
-      : { file, index },
+    attrs: {
+      file,
+      ...(index !== undefined && { index }),
+      ...(filename && { filename }),
+    },
   }
 }
 
@@ -180,7 +182,7 @@ export const PendingAttachment = Node.create({
   },
   addNodeView() {
     return ({ node }) => {
-      const { kind, index } = node.attrs
+      const { kind, index, filename } = node.attrs
       const dom = document.createElement('button')
       dom.type = 'button'
       dom.contentEditable = 'false'
@@ -193,8 +195,9 @@ export const PendingAttachment = Node.create({
         dom.setAttribute('aria-label', '取消上传附件')
       }
       else {
-        const label = `${kind === 'image'
+        const label = filename || `${kind === 'image'
           ? '图片'
+      filename: { default: null },
           : '视频'}${index}`
         const spinner = document.createElement('span')
         spinner.className = mediaThumbnailClass
@@ -202,7 +205,12 @@ export const PendingAttachment = Node.create({
         const ring = document.createElement('span')
         ring.className = 'absolute inset-0 rounded-full border-2 border-white/20 border-t-white/85 motion-safe:animate-spin'
         spinner.append(ring)
-        dom.append(spinner, label)
+        const caption = document.createElement('span')
+        caption.className = 'min-w-0 truncate'
+        caption.textContent = label
+        if (filename)
+          dom.classList.add('max-w-[min(calc(100%_-_4px),240px)]')
+        dom.append(spinner, caption)
         dom.setAttribute('aria-label', `${label}上传中，点击取消`)
       }
       return {
@@ -472,13 +480,19 @@ export const InlineReference = Node.create({
     return ''
   },
   renderHTML({ node }) {
-    const label = `图片${node.attrs.index ?? 1}`
+    const { filename } = node.attrs
+    const label = filename || `图片${node.attrs.index ?? 1}`
     const file = String(node.attrs.file)
     const thumbnailUrl = mediaUrl(this.options.sessionId(), 'image', file, 128)
     return [
       'span',
       {
-        'class': `inline-image-reference editable-attachment ${mediaChipClass} data-[preview-open=true]:border-[#0da7d5]`,
+        'class': `inline-image-reference editable-attachment ${mediaChipClass} data-[preview-open=true]:border-[#0da7d5]${filename ? ' max-w-[min(calc(100%_-_4px),240px)]' : ''}`,
+      filename: {
+        default: null,
+        parseHTML: element => element.getAttribute('data-reference-filename'),
+        rendered: false,
+      },
         'data-reference-file': file,
         'contenteditable': 'false',
         'aria-label': label,
@@ -486,13 +500,13 @@ export const InlineReference = Node.create({
       [
         'img',
         {
-          class: 'block size-4 rounded-sm object-cover',
+          class: 'block size-4 shrink-0 rounded-sm object-cover',
           src: uploadedThumbnails.get(thumbnailUrl)?.src ?? thumbnailUrl,
           alt: '',
           draggable: 'false',
         },
       ],
-      ['span', label],
+      ['span', { class: 'min-w-0 truncate' }, label],
     ]
   },
   addProseMirrorPlugins() {
@@ -503,6 +517,7 @@ export const InlineReference = Node.create({
             const { selection, doc } = view.state
             if (!selection.empty || event.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey)
               return false
+        ...(filename && { 'data-reference-filename': filename, title: filename }),
             const { $from } = selection
             const { pos, nodeBefore, nodeAfter } = $from
             const afterStop = nodeBefore?.text === caretStop

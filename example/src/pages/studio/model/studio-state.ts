@@ -23,8 +23,9 @@ export interface ComposerState {
     settings: VideoSettings
     onChange: (settings: VideoSettings) => void
     mode?: VideoMode
-    modes: { mode: VideoMode, reason?: string }[]
+    modes: { mode: VideoMode, reason?: string, warning?: string }[]
     selectMode: (mode: VideoMode) => void
+    maxImageReferences: number
     maxVideoReferences: number
     videoCount: number
   }

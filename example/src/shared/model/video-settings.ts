@@ -1,4 +1,5 @@
 import type { qiniuSeedance25FlashModel, QiniuWanVideoInput, QiniuWanVideoModel } from 'pi-ai-adapters/qiniu'
+import { maxGenerationReferences } from '@/shared/api'
 
 const seedance25FlashModel: typeof qiniuSeedance25FlashModel = 'bytedance/doubao-seedance-2-5-flash-261115'
 
@@ -15,9 +16,32 @@ export const videoModeLabels = {
 
 export type VideoMode = keyof typeof videoModeLabels
 
-export function videoModeOptions(model: VideoModelId, images: number, videoCount: number): { mode: VideoMode, reason?: string }[] {
-  const { modes, maxVideoReferences } = videoCapabilities(model)
+export function videoModeOptions(model: VideoModelId, images: number, videoCount: number): { mode: VideoMode, reason?: string, warning?: string }[] {
+  const { modes, maxImageReferences, maxVideoReferences } = videoCapabilities(model)
   const hasVideo = videoCount > 0
+  if (model === seedance25FlashModel) {
+    const limit = images > maxImageReferences ? `最多添加 ${maxImageReferences} 张参考图`
+      : videoCount > maxVideoReferences ? `最多添加 ${maxVideoReferences} 段参考视频` : undefined
+    const reasons: Record<VideoMode, string | undefined> = {
+      'text': images || hasVideo ? '已连接媒体输入，无法使用纯文生视频' : undefined,
+      'reference': images || hasVideo ? undefined : '需要连接图片或视频（最多 10 张图、5 段视频）',
+      'image': images === 1 ? undefined : '需要连接 1 张图片',
+      'start-end': images >= 1 && images <= 2 ? undefined : '需要连接 1～2 张图片',
+      'image-reference': images ? undefined : '需要连接 1～10 张图片',
+      'edit': videoCount === 1 ? undefined : '需要连接 1 段视频',
+      'extend': images || hasVideo ? undefined : '需要连接图片或视频',
+    }
+    return modes.map((mode) => {
+      const reason = limit ?? reasons[mode]
+      return {
+        mode,
+        reason,
+        warning: !reason && hasVideo && (mode === 'image' || mode === 'start-end' || mode === 'image-reference')
+          ? '此模式会忽略已连接的视频'
+          : undefined,
+      }
+    })
+  }
   const supportsVideoReference = maxVideoReferences > 0
   const reasons: Partial<Record<VideoMode, string>> = {
     ...(images || hasVideo
@@ -52,9 +76,17 @@ export function videoModeOptions(model: VideoModelId, images: number, videoCount
   }))
 }
 
+export function videoSubmitRestriction(mode: VideoMode, videoCount: number): string | undefined {
+  if (mode === 'extend' && !videoCount)
+    return '视频续写需要至少一段源视频。'
+}
+
 export function selectVideoMode(model: VideoModelId, images: number, videoCount: number, preferred?: VideoMode): VideoMode | undefined {
   const options = videoModeOptions(model, images, videoCount)
   return options.find(option => option.mode === preferred && !option.reason)?.mode
+    ?? (model === seedance25FlashModel && images === 0 && videoCount === 1
+      ? options.find(option => option.mode === 'edit' && !option.reason)?.mode
+      : undefined)
     ?? options.find(option => !option.reason)?.mode
 }
 
@@ -94,6 +126,7 @@ interface VideoCapabilities {
   modes: readonly VideoMode[]
   counts: readonly number[]
   maxVideoReferences: number
+  maxImageReferences: number
 }
 
 export function videoCapabilities(model: VideoModelId): VideoCapabilities {
@@ -114,6 +147,7 @@ export function videoCapabilities(model: VideoModelId): VideoCapabilities {
         'extend',
       ],
       maxVideoReferences: 5,
+      maxImageReferences: 10,
       counts,
     }
   }
@@ -140,6 +174,7 @@ export function videoCapabilities(model: VideoModelId): VideoCapabilities {
     maxVideoReferences: model === 'kling-video-o1'
       ? 1
       : 0,
+    maxImageReferences: maxGenerationReferences,
     counts,
   }
 }

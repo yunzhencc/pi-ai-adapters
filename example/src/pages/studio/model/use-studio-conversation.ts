@@ -16,7 +16,7 @@ import StarterKit from '@tiptap/starter-kit'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { maxGenerationReferences, validVideoSource } from '@/shared/api'
-import { normalizeImageSettings, normalizeVideoSettings, selectVideoMode, videoCapabilities, videoModeOptions } from '@/shared/model'
+import { normalizeImageSettings, normalizeVideoSettings, selectVideoMode, videoCapabilities, videoModeOptions, videoSubmitRestriction } from '@/shared/model'
 import { requestAutomaticTitle } from '../api/automatic-title'
 import { HistoryError, historyRequest } from '../api/history'
 import { requestMedia } from '../api/media'
@@ -107,7 +107,8 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
   const videoModel = catalogs.video.models.find(item => item.id === selectedModels.video)?.id ?? catalogs.video.defaultId
   const references = useComposer(state => state.references)
   const sourceVideos = useComposer(state => state.sourceVideos)
-  const { maxVideoReferences } = videoCapabilities(videoModel)
+  const { maxImageReferences, maxVideoReferences } = videoCapabilities(videoModel)
+  const imageReferenceLimit = mode === 'video' ? maxImageReferences : maxGenerationReferences
   const [preferredVideoModes, setPreferredVideoModes] = useState<Record<string, VideoMode | undefined>>({})
   const preferredVideoMode = preferredVideoModes[threadId]
   function setPreferredVideoMode(value?: VideoMode): void {
@@ -151,7 +152,7 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
         'aria-label': '创作提示词',
         'role': 'textbox',
         'aria-multiline': 'true',
-        'class': 'box-border min-h-[50px] ms-[5px] me-4 rounded-lg text-sm/6 caret-[#f1f1f2] outline-none [@media(max-width:540px)]:wrap-anywhere',
+        'class': 'box-border min-h-[50px] ms-[5px] me-4 rounded-lg text-sm/6 caret-[#f1f1f2] outline-none select-text [@media(max-width:540px)]:wrap-anywhere',
       },
       handleKeyDown: (view, event) => {
         if (event.key !== 'Enter' || event.shiftKey || event.altKey
@@ -425,8 +426,8 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
       editor.commands.focus()
       return
     }
-    if (files.length >= maxGenerationReferences) {
-      setError(`最多引用 ${maxGenerationReferences} 张图片。`)
+    if (files.length >= imageReferenceLimit) {
+      setError(`最多引用 ${imageReferenceLimit} 张图片。`)
       return
     }
     setError('')
@@ -457,7 +458,7 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
     try {
       await uploadReferences(editor, files, threadId, mode, controller, mode === 'video'
         ? maxVideoReferences
-        : 0)
+        : 0, imageReferenceLimit)
     }
     catch (cause) {
       if (!controller.signal.aborted) {
@@ -671,6 +672,11 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
       await sendAgent()
     }
     else {
+      const restriction = mode === 'video' && videoMode && videoSubmitRestriction(videoMode, sourceVideos.length)
+      if (restriction) {
+        setError(restriction)
+        return
+      }
       const generation = currentGeneration(mode)
       if (generation)
         await sendMedia(generation, true)
@@ -863,6 +869,7 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
         mode: videoMode,
         modes: videoModeOptions(videoModel, references.length, sourceVideos.length),
         selectMode: setPreferredVideoMode,
+        maxImageReferences,
         maxVideoReferences,
         videoCount: sourceVideos.length,
       },

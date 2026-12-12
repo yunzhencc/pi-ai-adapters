@@ -1,7 +1,7 @@
 import type { JSX } from 'react'
 import type { CreationMode } from '../model/creation-mode'
 import type { ComposerState } from '../model/studio-state'
-import { ActionIcon, Group, Menu, ScrollArea, Text, ThemeIcon } from '@mantine/core'
+import { ActionIcon, Group, Menu, ScrollArea, Text, ThemeIcon, Tooltip } from '@mantine/core'
 import { useRef } from 'react'
 import { maxGenerationReferences } from '@/shared/api'
 import { videoCapabilities } from '@/shared/model'
@@ -20,7 +20,7 @@ const filePickerAccept = {
   image: `${commonImages},image/gif,image/avif`,
   video: commonImages,
 }
-const uploadLabels = { agent: '上传附件', image: '上传参考图', video: '上传参考图' }
+const uploadLabels = { agent: '添加附件', image: '上传参考图', video: '上传参考图' }
 
 function CreationModeMenu({ mode, savedMode, disabled, onChange }: {
   mode: CreationMode
@@ -114,7 +114,7 @@ export function StudioComposer({
           <InlineReferencePreview editor={editor} />
         </ScrollArea.Autosize>
         <div
-          className="composer-tools mt-auto flex min-h-(--control-size) items-center gap-2 [@media(max-width:640px)]:data-[video]:flex-wrap [@media(max-width:360px)]:data-[image]:flex-wrap"
+          className="composer-tools mt-auto flex min-h-(--control-size) items-center gap-1 [@media(max-width:640px)]:data-[video]:flex-wrap [@media(max-width:360px)]:data-[image]:flex-wrap"
           data-video={mode === 'video' || undefined}
           data-image={mode === 'image' || undefined}
         >
@@ -134,20 +134,22 @@ export function StudioComposer({
                   void addLocalFiles(files)
                 }}
               />
-              <ActionIcon
-                type="button"
-                variant="subtle"
-                color="gray"
-                radius={10}
-                className="[--ai-size:var(--control-size)]! [@media(hover:hover)]:enabled:hover:bg-[#ffffff12]!"
-                aria-label={supportsLocalVideo ? '上传参考图或源视频' : uploadLabels[mode]}
-                title={supportsLocalVideo ? '上传参考图或源视频' : uploadLabels[mode]}
-                disabled={busy || (mode !== 'agent' && referenceCount >= maxGenerationReferences && (!supportsLocalVideo || video.videoCount >= video.maxVideoReferences))}
-                onMouseDown={event => event.preventDefault()}
-                onClick={() => filePicker.current?.click()}
-              >
-                <ComposerIcon name="plus" size={18} />
-              </ActionIcon>
+              <Tooltip label={uploadLabels.agent} disabled={mode !== 'agent'} events={{ hover: true, focus: true, touch: false }}>
+                <ActionIcon
+                  type="button"
+                  variant="subtle"
+                  color="gray"
+                  radius={10}
+                  className="[--ai-size:var(--control-size)]! [@media(hover:hover)]:enabled:hover:bg-[#ffffff12]!"
+                  aria-label={supportsLocalVideo ? '上传参考图或源视频' : uploadLabels[mode]}
+                  title={mode === 'agent' ? undefined : supportsLocalVideo ? '上传参考图或源视频' : uploadLabels[mode]}
+                  disabled={busy || (mode !== 'agent' && referenceCount >= (mode === 'video' ? video.maxImageReferences : maxGenerationReferences) && (!supportsLocalVideo || video.videoCount >= video.maxVideoReferences))}
+                  onMouseDown={event => event.preventDefault()}
+                  onClick={() => filePicker.current?.click()}
+                >
+                  <ComposerIcon name="plus" size={mode === 'agent' ? 16 : 18} />
+                </ActionIcon>
+              </Tooltip>
             </>
           )}
           {restored && <CreationModeMenu mode={mode} savedMode={savedMode} disabled={busy} onChange={nextMode => void changeMode(nextMode)} />}

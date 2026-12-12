@@ -17,7 +17,20 @@ body {
   overscroll-behavior-y: none;
 }
 
-body { margin: 0; background: #151617; color: #ecedf1; font-size: 14px; }
+body {
+  margin: 0;
+  background: #151617;
+  color: #ecedf1;
+  font-size: 14px;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+input,
+textarea {
+  -webkit-user-select: text;
+  user-select: text;
+}
 .playground {
   --column: 880px;
   --gutter: clamp(16px, 3vw, 36px);

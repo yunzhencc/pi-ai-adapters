@@ -19,7 +19,7 @@ const videoModeIcons = {
 export function VideoModeMenu({ disabled, activeMode, modes, onChange }: {
   disabled: boolean
   activeMode?: VideoMode
-  modes: { mode: VideoMode, reason?: string }[]
+  modes: { mode: VideoMode, reason?: string, warning?: string }[]
   onChange: (mode: VideoMode) => void
 }): JSX.Element {
   const label = activeMode ? videoModeLabels[activeMode] : '选择视频模式'
@@ -35,8 +35,8 @@ export function VideoModeMenu({ disabled, activeMode, modes, onChange }: {
         <Menu.Label className="flex h-7 items-center px-2! py-0! text-xs! font-medium!">视频生成模式</Menu.Label>
         <Menu.RadioGroup value={activeMode ?? ''}>
           <div className="mt-0.5 flex flex-col gap-0.5">
-            {modes.map(({ mode, reason }) => (
-              <Tooltip key={mode} label={reason} disabled={!reason} position="right">
+            {modes.map(({ mode, reason, warning }) => (
+              <Tooltip key={mode} label={reason ?? warning} disabled={!reason && !warning} position="right">
                 <Menu.RadioItem
                   value={mode}
                   closeMenuOnClick={!reason}
