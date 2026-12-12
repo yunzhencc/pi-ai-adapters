@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>画布节点压测</title>
+    <link rel="stylesheet" href="./style.css">
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>画布节点压测</h1>
+        <p>全景绘制轻量卡片和直线，测量平移、缩放与单节点拖动。场景不加载真实图片或视频。</p>
+      </header>
+      <section class="workbench" aria-label="测试画布">
+        <div class="toolbar">
+          <div class="group">
+            <label for="count">节点数</label>
+            <input id="count" type="number" min="1" max="8000000" step="1" value="5000" inputmode="numeric">
+            <button id="apply" type="button">应用</button>
+            <button id="fit" type="button">适应视口</button>
+          </div>
+          <div class="group">
+            <button id="single" type="button">测当前数量</button>
+            <button id="run" type="button" class="primary">逐档压测</button>
+            <button id="stop" type="button" disabled>停止</button>
+          </div>
+        </div>
+        <div class="viewport">
+          <canvas id="scene" aria-label="节点与连线交互画布">请使用支持 WebGPU 的浏览器查看画布。</canvas>
+        </div>
+        <div class="readout">
+          <span id="status" role="status">正在初始化画布…</span>
+          <div id="metrics"></div>
+        </div>
+      </section>
+      <p class="hint">拖动空白处平移，滚轮缩放，拖动卡片移动节点。</p>
+      <section class="report" aria-labelledby="report-title">
+        <div class="report-heading">
+          <h2 id="report-title">压测结果</h2>
+          <p>P95 帧间隔 ≤ 20 ms 记为通过。</p>
+        </div>
+        <div class="table-scroll">
+          <table aria-labelledby="report-title">
+            <thead>
+              <tr><th scope="col">节点数</th><th scope="col">模式</th><th scope="col">P50 (ms)</th><th scope="col">P95 (ms)</th><th scope="col">慢帧占比</th><th scope="col">结论</th></tr>
+            </thead>
+            <tbody id="results"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="./bench.js"></script>
+  </body>
+</html>
