@@ -182,6 +182,23 @@ const { url } = await client.waitForResult(ticket, { timeoutMs: 300_000 })
 | Pro 图生视频 | `image` | `prompt`、`imageUrl`，可选 `tailImageUrl`、`generateAudio` |
 | 动作控制 | `motion-control` | `imageUrl`、`videoUrl`、`characterOrientation`（`image` 或 `video`）。`mode` 可选 `standard` 或 `pro`，默认 `pro` |
 
+### Modelink Kling Video O1
+
+`createQiniuVideoClient({ apiKey, model: 'kling-video-o1' })` supports text, image with an optional end frame, image references, video references, and video editing. Set `mode: 'standard'` for 720p or use the default `pro` for 1080p. The example studio exposes text, image references, image-to-video, start/end frames, and video editing. Video editing accepts a public video URL, an MP4/MOV upload up to 7 MB, or an eligible video from the current conversation.
+
+```ts
+const client = createQiniuVideoClient({ apiKey, model: 'kling-video-o1' })
+const ticket = await client.submit({
+  type: 'reference',
+  prompt: 'Use @Image1 as a visual reference for a slow push-in.',
+  imageUrls: ['https://example.com/reference.jpg'],
+  duration: 5,
+})
+const { url } = await client.waitForResult(ticket)
+```
+
+[Modelink video API](https://docs.modelink.ai/openapi/video)
+
 ### Modelink Wan 3.0 / Wan 3.0 Prime
 
 调用 `createQiniuVideoClient({ apiKey, model })` 时，`model` 选 `alibaba/wan-3.0` 或 `alibaba/wan-3.0-prime`。任务提交后，可用同一模型配置下的客户端轮询并读取视频 URL。

@@ -66,6 +66,7 @@ function db(): DatabaseSync {
   `)
   database.exec('CREATE TABLE IF NOT EXISTS generation_records (message_id TEXT PRIMARY KEY, details TEXT NOT NULL)')
   database.exec('CREATE TABLE IF NOT EXISTS uploaded_images (filename TEXT PRIMARY KEY, thread_id TEXT NOT NULL)')
+  database.exec('CREATE TABLE IF NOT EXISTS uploaded_videos (filename TEXT PRIMARY KEY, thread_id TEXT NOT NULL)')
   database.exec('CREATE TABLE IF NOT EXISTS deleted_threads (thread_id TEXT PRIMARY KEY)')
   database.exec(`
     CREATE TABLE IF NOT EXISTS uploaded_documents (
@@ -256,13 +257,29 @@ export function hasImageArtifact(threadId: string, filename: string): boolean {
   `).get(threadId, filename, threadId, filename))
 }
 
-export function saveUploadedImage(threadId: string, filename: string): void {
+export function hasVideoArtifact(threadId: string, filename: string): boolean {
+  return Boolean(db().prepare(`
+    SELECT 1 FROM messages WHERE thread_id = ? AND role = 'assistant' AND video = ?
+    UNION ALL
+    SELECT 1 FROM uploaded_videos WHERE thread_id = ? AND filename = ?
+    LIMIT 1
+  `).get(threadId, filename, threadId, filename))
+}
+
+export function saveUploadedMedia(threadId: string, filename: string, kind: 'image' | 'video'): void {
+  const table = kind === 'image'
+    ? 'uploaded_images'
+    : 'uploaded_videos'
   const result = db().prepare(`
-    INSERT INTO uploaded_images (thread_id, filename) SELECT ?, ?
+    INSERT INTO ${table} (thread_id, filename) SELECT ?, ?
     WHERE NOT EXISTS (SELECT 1 FROM deleted_threads WHERE thread_id = ?)
   `).run(threadId, filename, threadId)
   if (!result.changes)
     throw new Error('此对话已删除。')
+}
+
+export function saveUploadedImage(threadId: string, filename: string): void {
+  saveUploadedMedia(threadId, filename, 'image')
 }
 
 export function readGenerations(threadId: string): Record<string, GenerationDetails> {
@@ -442,8 +459,9 @@ export function deleteThread(threadId: string): 'missing' | 'busy' | ThreadMedia
       UNION ALL SELECT 1 FROM thread_titles WHERE thread_id = ?
       UNION ALL SELECT 1 FROM uploaded_images WHERE thread_id = ?
       UNION ALL SELECT 1 FROM uploaded_documents WHERE thread_id = ?
+      UNION ALL SELECT 1 FROM uploaded_videos WHERE thread_id = ?
       LIMIT 1
-    `).get(threadId, threadId, threadId, threadId, threadId)
+    `).get(threadId, threadId, threadId, threadId, threadId, threadId)
     if (!exists) {
       connection.exec('COMMIT')
       return 'missing'
@@ -452,13 +470,15 @@ export function deleteThread(threadId: string): 'missing' | 'busy' | ThreadMedia
       SELECT 'image' AS kind, image AS filename FROM messages WHERE thread_id = ? AND image IS NOT NULL
       UNION SELECT 'video', video FROM messages WHERE thread_id = ? AND video IS NOT NULL
       UNION SELECT 'image', filename FROM uploaded_images WHERE thread_id = ?
-    `).all(threadId, threadId, threadId)
+      UNION SELECT 'video', filename FROM uploaded_videos WHERE thread_id = ?
+    `).all(threadId, threadId, threadId, threadId)
 
     connection.prepare('INSERT INTO deleted_threads (thread_id) VALUES (?)').run(threadId)
     connection.prepare('DELETE FROM generation_records WHERE message_id IN (SELECT id FROM messages WHERE thread_id = ?)').run(threadId)
     connection.prepare('DELETE FROM messages WHERE thread_id = ?').run(threadId)
     connection.prepare('DELETE FROM thread_modes WHERE thread_id = ?').run(threadId)
     connection.prepare('DELETE FROM thread_titles WHERE thread_id = ?').run(threadId)
+    connection.prepare('DELETE FROM uploaded_videos WHERE thread_id = ?').run(threadId)
     connection.prepare('DELETE FROM uploaded_images WHERE thread_id = ?').run(threadId)
     connection.prepare('DELETE FROM uploaded_documents WHERE thread_id = ?').run(threadId)
 
@@ -478,7 +498,7 @@ export function deleteThread(threadId: string): 'missing' | 'busy' | ThreadMedia
 
 export function hasStoredMedia(kind: 'image' | 'video', filename: string): boolean {
   if (kind === 'video')
-    return Boolean(db().prepare('SELECT 1 FROM messages WHERE video = ? LIMIT 1').get(filename))
+    return Boolean(db().prepare('SELECT 1 FROM messages WHERE video = ? UNION ALL SELECT 1 FROM uploaded_videos WHERE filename = ? LIMIT 1').get(filename, filename))
   return Boolean(db().prepare(`
     SELECT 1 FROM messages WHERE image = ?
     UNION ALL SELECT 1 FROM uploaded_images WHERE filename = ?

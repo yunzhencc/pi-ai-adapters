@@ -30,6 +30,8 @@ export function ConversationTimeline({
   quoteUnavailable,
   onPreview,
   quoteImage,
+  quoteVideo,
+  videoQuoteUnavailable,
   editGeneration,
   retryGeneration,
 }: TimelineState): JSX.Element {
@@ -129,6 +131,8 @@ export function ConversationTimeline({
                     disabled={disabled}
                     onPreview={onPreview}
                     onQuote={quoteImage}
+                    onQuoteVideo={quoteVideo}
+                    videoQuoteUnavailable={videoQuoteUnavailable}
                     quoteUnavailable={quoteUnavailable}
                     onEdit={generation && (() => void editGeneration(generation))}
                     onRetry={generation && (() => void retryGeneration(generation))}

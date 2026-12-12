@@ -1,6 +1,43 @@
 import type { QiniuWanVideoInput, QiniuWanVideoModel } from 'pi-ai-adapters/qiniu'
 
-export type VideoModelId = QiniuWanVideoModel | 'kling-v2-6' | 'kling-v2-5-turbo'
+export type VideoModelId = QiniuWanVideoModel | 'kling-video-o1' | 'kling-v2-6' | 'kling-v2-5-turbo'
+export const videoModeLabels = {
+  'text': '文生视频',
+  'reference': '全能参考',
+  'image': '图生视频',
+  'start-end': '首尾帧',
+  'edit': '视频编辑',
+} as const
+
+export type VideoMode = keyof typeof videoModeLabels
+
+export function videoModeOptions(model: VideoModelId, images: number, hasVideo: boolean): { mode: VideoMode, reason?: string }[] {
+  const reasons: Partial<Record<VideoMode, string>> = {
+    ...(images || hasVideo
+      ? { text: '请先移除已连接的素材' }
+      : {}),
+    ...(!images || hasVideo
+      ? { reference: '需要至少一张图片，且不能有源视频' }
+      : {}),
+    ...(images !== 1 || hasVideo
+      ? { image: '需要一张首帧图片，且不能有源视频' }
+      : {}),
+    ...(images !== 2 || hasVideo
+      ? { 'start-end': '需要两张图片，按引用顺序作为首帧和尾帧' }
+      : {}),
+    ...(!hasVideo
+      ? { edit: '需要一段源视频，可附加参考图' }
+      : {}),
+  }
+  return videoCapabilities(model).modes.map(mode => ({ mode, reason: reasons[mode] }))
+}
+
+export function selectVideoMode(model: VideoModelId, images: number, hasVideo: boolean, preferred?: VideoMode): VideoMode | undefined {
+  const options = videoModeOptions(model, images, hasVideo)
+  return options.find(option => option.mode === preferred && !option.reason)?.mode
+    ?? options.find(option => !option.reason)?.mode
+}
+
 type VideoRatio = NonNullable<QiniuWanVideoInput['aspectRatio']>
 type VideoResolution = NonNullable<QiniuWanVideoInput['resolution']>
 
@@ -34,6 +71,7 @@ interface VideoCapabilities {
   resolutions: readonly VideoResolution[]
   durations: readonly number[]
   audio: boolean
+  modes: readonly VideoMode[]
   counts: readonly number[]
 }
 
@@ -48,6 +86,17 @@ export function videoCapabilities(model: VideoModelId): VideoCapabilities {
       ? Array.from({ length: 29 }, (_, index) => index + 2)
       : [5, 10],
     audio: wan || model === 'kling-v2-6',
+    modes: model === 'kling-video-o1'
+      ? [
+          'text',
+          'reference',
+          'image',
+          'start-end',
+          'edit',
+        ]
+      : wan
+        ? ['text', 'reference']
+        : ['text'],
     counts,
   }
 }

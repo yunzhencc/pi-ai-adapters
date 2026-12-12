@@ -1,12 +1,13 @@
-import type { VideoSettings } from '../src/shared/model'
+import type { VideoMode, VideoSettings } from '../src/shared/model'
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { it, vi } from 'vitest'
 import { readHistory, saveMediaExchange } from '../src/server/history'
 import { generateMedia, serveMedia } from '../src/server/media'
-import { normalizeVideoSettings } from '../src/shared/model'
+import { normalizeVideoSettings, selectVideoMode, videoModeOptions } from '../src/shared/model'
 
 const { createVideoClient, submit, waitForResult } = vi.hoisted(() => ({
   createVideoClient: vi.fn(),
@@ -156,6 +157,123 @@ it('retries video downloads and serves the saved MP4 with byte ranges', async ()
     assert.deepEqual(submit.mock.lastCall?.[0].media, [
       { type: 'reference_image', url: `data:image/png;base64,${png}` },
     ])
+  }
+  finally {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+it('enables video modes from the selected model and attached media', () => {
+  const enabled = (images: number, hasVideo: boolean) => videoModeOptions('kling-video-o1', images, hasVideo)
+    .filter(option => !option.reason)
+    .map(option => option.mode)
+  assert.deepEqual(enabled(0, false), ['text'])
+  assert.deepEqual(enabled(1, false), ['reference', 'image'])
+  assert.deepEqual(enabled(2, false), ['reference', 'start-end'])
+  assert.deepEqual(enabled(4, false), ['reference'])
+  assert.deepEqual(enabled(2, true), ['edit'])
+  assert.equal(selectVideoMode('kling-video-o1', 2, false, 'start-end'), 'start-end')
+  assert.equal(selectVideoMode('kling-video-o1', 1, false, 'start-end'), 'reference')
+  assert.equal(selectVideoMode('alibaba/wan-3.0', 2, false, 'start-end'), 'reference')
+  assert.equal(selectVideoMode('alibaba/wan-3.0', 0, true), undefined)
+  assert.equal(selectVideoMode('kling-v2-6', 1, false), undefined)
+})
+
+it('submits O1 frames and video editing, preserves inputs for replay and checks source ownership', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'chat-o1-'))
+  vi.stubEnv('CHAT_DB_PATH', join(directory, 'chat.sqlite'))
+  vi.stubEnv('QINIU_API_KEY', 'test-key')
+  vi.resetModules()
+  const { deleteThread, readGenerations } = await import('../src/server/history')
+  const { generateMedia, uploadReference } = await import('../src/server/media')
+  const sourceBytes = Buffer.from('000000106674797069736f6d00000000', 'hex')
+  const fetch = vi.fn(async () => new Response(new Uint8Array(sourceBytes)))
+  vi.stubGlobal('fetch', fetch)
+  submit.mockClear()
+  createVideoClient.mockReturnValue({ submit, waitForResult })
+  submit.mockResolvedValue({ requestId: 'job-o1' })
+  waitForResult.mockResolvedValue({ url: 'https://aitoken-video.qnaigc.com/clip.mp4' })
+  const upload = async (kind: 'image' | 'video', file: File) => {
+    const body = new FormData()
+    body.set('file', file)
+    const response = await uploadReference(new Request(`http://localhost/api/uploads?sessionId=o1&mode=video&kind=${kind}`, { method: 'POST', body }))
+    assert.equal(response.status, 200)
+    return (await response.json()).file as string
+  }
+  const run = (videoMode: VideoMode, args: { references?: string[], sourceVideo?: string } = {}, sessionId = 'o1') => generateMedia(new Request(`http://localhost/api/videos?sessionId=${sessionId}`, {
+    method: 'POST',
+    body: JSON.stringify({
+      model: 'kling-video-o1',
+      prompt: 'A river in motion',
+      videoMode,
+      ...args,
+    }),
+  }), 'video')
+  try {
+    const start = await upload('image', new File([
+      new Uint8Array(Buffer.from('89504e470d0a1a0a01', 'hex')),
+    ], 'start.png'))
+    const end = await upload('image', new File([
+      new Uint8Array(Buffer.from('89504e470d0a1a0a02', 'hex')),
+    ], 'end.png'))
+    const sourceVideo = await upload('video', new File([
+      new Uint8Array(sourceBytes),
+    ], 'source.mp4'))
+    assert.equal((await run('start-end', {
+      references: [start],
+    })).status, 400)
+    assert.equal((await run('text', {
+      references: [start],
+    })).status, 400)
+    assert.equal((await run('edit', {})).status, 400)
+    assert.equal((await run('edit', { sourceVideo }, 'other')).status, 400)
+    assert.equal(submit.mock.calls.length, 0)
+
+    assert.equal((await run('image', {
+      references: [start],
+    })).status, 200)
+    const startUrl = 'data:image/png;base64,iVBORw0KGgoB'
+    assert.deepEqual(submit.mock.lastCall?.[0], {
+      type: 'image',
+      prompt: 'A river in motion',
+      duration: 5,
+      imageUrl: startUrl,
+      tailImageUrl: undefined,
+    })
+    assert.equal((await run('start-end', {
+      references: [start, end],
+    })).status, 200)
+    assert.deepEqual(submit.mock.lastCall?.[0], {
+      type: 'image',
+      prompt: 'A river in motion',
+      duration: 5,
+      imageUrl: startUrl,
+      tailImageUrl: 'data:image/png;base64,iVBORw0KGgoC',
+    })
+
+    const response = await run('edit', {
+      references: [start],
+      sourceVideo,
+    })
+    assert.equal(response.status, 200)
+    assert.deepEqual(submit.mock.lastCall?.[0], {
+      type: 'video-edit',
+      prompt: 'A river in motion',
+      videoUrl: `data:video/mp4;base64,${sourceBytes.toString('base64')}`,
+      imageUrls: [startUrl],
+    })
+    const { user, assistant } = await response.json()
+    const saved = readGenerations('o1')[user.id]?.input
+    assert.equal(saved?.mode === 'video' && saved.videoMode, 'edit')
+    assert.equal(saved?.mode === 'video' && saved.sourceVideo, sourceVideo)
+    assert.equal((await run('edit', { sourceVideo: assistant.video })).status, 200)
+
+    const link = 'https://example.com/source.mp4'
+    assert.equal((await run('edit', { sourceVideo: link })).status, 200)
+    assert.equal(submit.mock.lastCall?.[0].videoUrl, link)
+    assert.ok((deleteThread('o1') as { kind: string, filename: string }[]).some(file => file.kind === 'video' && file.filename === sourceVideo))
   }
   finally {
     vi.unstubAllGlobals()

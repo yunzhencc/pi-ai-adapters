@@ -46,6 +46,43 @@ export type QiniuKling26VideoInput = ({
   keepOriginalSound?: boolean
 }
 
+type KlingO1Element = { elementId: string | number } | { frontalImageUrl: string, referenceImageUrls?: readonly string[] }
+type KlingO1Duration = 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10
+type KlingO1Ratio = '16:9' | '9:16' | '1:1'
+
+export type QiniuKlingO1VideoInput = {
+  prompt: string
+  mode?: 'standard' | 'pro'
+  elements?: readonly KlingO1Element[]
+} & ({
+  type: 'text'
+  duration?: 5 | 10
+  aspectRatio?: KlingO1Ratio
+  imageUrls?: readonly string[]
+} | {
+  type: 'reference'
+  duration?: KlingO1Duration
+  aspectRatio?: KlingO1Ratio
+  imageUrls?: readonly string[]
+} | {
+  type: 'image'
+  duration?: KlingO1Duration
+  imageUrl: string
+  tailImageUrl?: string
+} | {
+  type: 'video-reference'
+  duration?: 5 | 10
+  aspectRatio?: KlingO1Ratio
+  videoUrl: string
+  imageUrls?: readonly string[]
+  keepAudio?: boolean
+} | {
+  type: 'video-edit'
+  videoUrl: string
+  imageUrls?: readonly string[]
+  keepAudio?: boolean
+})
+
 export type QiniuWanVideoModel = 'alibaba/wan-3.0' | 'alibaba/wan-3.0-prime'
 
 export interface QiniuWanVideoReference {
@@ -116,8 +153,11 @@ function wanVideoRequest(input: QiniuWanVideoInput): Record<string, unknown> {
 
 export function createQiniuVideoClient(config: QiniuVideoClientOptions & { model: QiniuWanVideoModel }): VideoQueueClient<QiniuWanVideoInput, FalVideoQueueTicket>
 export function createQiniuVideoClient(config: QiniuVideoClientOptions & { model: 'kling-v2-6' }): VideoQueueClient<QiniuKling26VideoInput, FalVideoQueueTicket>
+export function createQiniuVideoClient(config: QiniuVideoClientOptions & { model: 'kling-video-o1' }): VideoQueueClient<QiniuKlingO1VideoInput, FalVideoQueueTicket>
 export function createQiniuVideoClient(config: QiniuVideoClientOptions & { model?: undefined }): VideoQueueClient<QiniuKlingVideoInput, FalVideoQueueTicket>
-export function createQiniuVideoClient(config: QiniuVideoClientOptions & { model?: QiniuWanVideoModel | 'kling-v2-6' }): VideoQueueClient<QiniuKlingVideoInput, FalVideoQueueTicket> | VideoQueueClient<QiniuKling26VideoInput, FalVideoQueueTicket> | VideoQueueClient<QiniuWanVideoInput, FalVideoQueueTicket> {
+export function createQiniuVideoClient(config: QiniuVideoClientOptions & { model?: QiniuWanVideoModel | 'kling-v2-6' | 'kling-video-o1' }): VideoQueueClient<QiniuKlingVideoInput, FalVideoQueueTicket> | VideoQueueClient<QiniuKling26VideoInput, FalVideoQueueTicket> | VideoQueueClient<QiniuWanVideoInput, FalVideoQueueTicket> | VideoQueueClient<QiniuKlingO1VideoInput, FalVideoQueueTicket> {
+  if (config.model === 'kling-video-o1')
+    return createKlingO1VideoClient(config)
   if (config.model === 'kling-v2-6')
     return createKling26VideoClient(config)
   return config.model === undefined
@@ -162,6 +202,64 @@ function createWanVideoClient(config: QiniuVideoClientOptions, model: QiniuWanVi
 }
 
 const klingVideoRoute = 'fal-ai/kling-video'
+
+const klingO1Routes = {
+  'text': 'text-to-video',
+  'image': 'image-to-video',
+  'reference': 'reference-to-video',
+  'video-reference': 'video-to-video/reference',
+  'video-edit': 'video-to-video/edit',
+} as const
+
+function createKlingO1VideoClient(config: QiniuVideoClientOptions): VideoQueueClient<QiniuKlingO1VideoInput, FalVideoQueueTicket> {
+  const queue = qiniuVideoQueue(config, 'Key')
+  return {
+    async submit(input, options) {
+      if (!input.prompt.trim())
+        throw new Error('Kling Video O1 requires a prompt')
+      const imageUrls = 'imageUrls' in input
+        ? input.imageUrls
+        : undefined
+      const referenceCount = (imageUrls?.length ?? 0) + (input.elements?.length ?? 0)
+      if (input.type === 'reference' && (referenceCount < 1 || referenceCount > 7))
+        throw new Error('Kling Video O1 requires 1–7 reference images or elements')
+      if (input.type === 'image' && !input.imageUrl.trim())
+        throw new Error('Kling Video O1 image-to-video requires a start image')
+      if ('videoUrl' in input && !input.videoUrl.trim())
+        throw new Error('Kling Video O1 requires a source video')
+      const payload = {
+        prompt: input.prompt,
+        elements: input.elements?.map(element => 'elementId' in element
+          ? { element_id: element.elementId }
+          : { frontal_image_url: element.frontalImageUrl, reference_image_urls: element.referenceImageUrls }),
+        duration: 'duration' in input
+          ? input.duration?.toString()
+          : undefined,
+        aspect_ratio: 'aspectRatio' in input
+          ? input.aspectRatio
+          : undefined,
+        image_urls: imageUrls,
+        start_image_url: input.type === 'image'
+          ? input.imageUrl
+          : undefined,
+        end_image_url: input.type === 'image'
+          ? input.tailImageUrl
+          : undefined,
+        video_url: 'videoUrl' in input
+          ? input.videoUrl
+          : undefined,
+        keep_audio: 'keepAudio' in input
+          ? input.keepAudio
+          : undefined,
+      }
+      return queue.submit(`${klingVideoRoute}/o1/${input.mode ?? 'pro'}/${klingO1Routes[input.type]}`, payload, {
+        ...options,
+        requestRoute: klingVideoRoute,
+      })
+    },
+    ...qiniuVideoResults(queue),
+  }
+}
 
 function createKling26VideoClient(config: QiniuVideoClientOptions): VideoQueueClient<QiniuKling26VideoInput, FalVideoQueueTicket> {
   const queue = qiniuVideoQueue(config, 'Key')

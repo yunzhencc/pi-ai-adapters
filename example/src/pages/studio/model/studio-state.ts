@@ -3,7 +3,7 @@ import type { ConversationRun } from './conversation-run'
 import type { CreationMode } from './creation-mode'
 import type { ArtifactPreview } from './generation-presentation'
 import type { ChatMessage, ChatThread, GenerationDetails } from '@/shared/api'
-import type { ImageCapabilities, ImageSettings, VideoModelId, VideoSettings } from '@/shared/model'
+import type { ImageCapabilities, ImageSettings, VideoMode, VideoModelId, VideoSettings } from '@/shared/model'
 
 export interface ComposerState {
   editor: Editor | null
@@ -18,7 +18,16 @@ export interface ComposerState {
   modelCatalog: { provider: string, models: readonly { id: string, name: string }[] } | null
   model?: { id: string, name: string }
   image?: { capabilities: ImageCapabilities, settings: ImageSettings, onChange: (settings: ImageSettings) => void }
-  video: { model: VideoModelId, settings: VideoSettings, onChange: (settings: VideoSettings) => void }
+  video: {
+    model: VideoModelId
+    settings: VideoSettings
+    onChange: (settings: VideoSettings) => void
+    mode?: VideoMode
+    modes: { mode: VideoMode, reason?: string }[]
+    selectMode: (mode: VideoMode) => void
+    addSourceVideo: (source: string) => void
+    sourceVideo?: string
+  }
   changeMode: (mode: CreationMode) => Promise<boolean>
   selectModel: (id: string) => void
   addLocalFiles: (files: File[]) => Promise<void>
@@ -44,6 +53,8 @@ export interface TimelineState {
   quoteUnavailable?: string
   onPreview: (preview: ArtifactPreview, trigger: HTMLButtonElement) => void
   quoteImage: (file: string) => void
+  quoteVideo: (file: string) => void
+  videoQuoteUnavailable?: string
   editGeneration: (generation: GenerationDetails) => Promise<void>
   retryGeneration: (generation: GenerationDetails) => Promise<void>
 }

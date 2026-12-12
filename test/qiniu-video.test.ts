@@ -1,4 +1,4 @@
-import type { QiniuKling26VideoInput, QiniuWanVideoInput } from '../src/index.js'
+import type { QiniuKling26VideoInput, QiniuKlingO1VideoInput, QiniuWanVideoInput } from '../src/index.js'
 import { describe, expect, it, vi } from 'vitest'
 import { createQiniuVideoClient } from '../src/index.js'
 
@@ -82,6 +82,80 @@ describe('modelink Kling 2.6', () => {
       [job, 'GET', 'Key qiniu-test'],
     ])
     expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual(payload)
+  })
+})
+
+describe('modelink Kling Video O1', () => {
+  const imageUrl = 'https://example.com/start.png'
+  const tailImageUrl = 'https://example.com/end.png'
+  const videoUrl = 'https://example.com/source.mp4'
+
+  type WithoutPrompt<Input> = Input extends { prompt: string } ? Omit<Input, 'prompt'> : never
+
+  it.each([
+    [
+      'pro/text-to-video',
+      { type: 'text', duration: 5 },
+      { duration: '5' },
+    ],
+    [
+      'standard/image-to-video',
+      { type: 'image', mode: 'standard', imageUrl },
+      { start_image_url: imageUrl },
+    ],
+    [
+      'pro/image-to-video',
+      { type: 'image', imageUrl, tailImageUrl },
+      { start_image_url: imageUrl, end_image_url: tailImageUrl },
+    ],
+    [
+      'pro/reference-to-video',
+      {
+        type: 'reference',
+        imageUrls: [imageUrl],
+        duration: 3,
+        elements: [
+          { elementId: 'qasset://qasset-example' },
+        ],
+      },
+      {
+        image_urls: [imageUrl],
+        duration: '3',
+        elements: [
+          { element_id: 'qasset://qasset-example' },
+        ],
+      },
+    ],
+    [
+      'pro/video-to-video/reference',
+      {
+        type: 'video-reference',
+        videoUrl,
+        duration: 10,
+        aspectRatio: '9:16',
+      },
+      { video_url: videoUrl, duration: '10', aspect_ratio: '9:16' },
+    ],
+    [
+      'pro/video-to-video/edit',
+      { type: 'video-edit', videoUrl, keepAudio: false },
+      { video_url: videoUrl, keep_audio: false },
+    ],
+  ] satisfies [string, WithoutPrompt<QiniuKlingO1VideoInput>, Record<string, unknown>][])('submits %s', async (route, input, payload) => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ request_id: requestId }))
+      .mockResolvedValueOnce(Response.json({ status: 'COMPLETED' }))
+      .mockResolvedValueOnce(Response.json({
+        video: { url: videoUrl },
+      }))
+    const client = createQiniuVideoClient({ apiKey: 'qiniu-test', model: 'kling-video-o1', fetch })
+    const prompt = 'A sailboat'
+    const ticket = await client.submit({ ...input, prompt })
+    expect(await client.waitForResult(ticket)).toEqual({ url: videoUrl })
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${host}/o1/${route}`, `${job}/status`, job])
+    const request = fetch.mock.calls[0][1]
+    expect(new Headers(request?.headers).get('authorization')).toBe('Key qiniu-test')
+    expect(JSON.parse(String(request?.body))).toEqual({ prompt, ...payload })
   })
 })
 

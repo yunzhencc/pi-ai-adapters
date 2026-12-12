@@ -5,7 +5,7 @@ import type { CreationMode } from './creation-mode'
 import type { ArtifactPreview } from './generation-presentation'
 import type { StudioState } from './studio-state'
 import type { ConversationHistory, GenerationDetails, StudioCatalogs } from '@/shared/api'
-import type { ImageSettings, VideoModelId, VideoSettings } from '@/shared/model'
+import type { ImageSettings, VideoMode, VideoModelId, VideoSettings } from '@/shared/model'
 import { useCopilotKit } from '@copilotkit/react-core/v2'
 import { useAgent } from '@copilotkit/react-core/v2/headless'
 import Placeholder from '@tiptap/extension-placeholder'
@@ -13,25 +13,34 @@ import { useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { create } from 'zustand'
-import { maxGenerationReferences } from '@/shared/api'
-import { isWanModel, normalizeImageSettings, normalizeVideoSettings } from '@/shared/model'
+import { maxGenerationReferences, validVideoSource } from '@/shared/api'
+import { normalizeImageSettings, normalizeVideoSettings, selectVideoMode, videoCapabilities, videoModeOptions } from '@/shared/model'
 import { requestAutomaticTitle } from '../api/automatic-title'
 import { HistoryError, historyRequest } from '../api/history'
 import { requestMedia } from '../api/media'
-import { agentPrompt, generationDocument, generationPrompt, InlineDocument, InlineReference, inlineReferences, promptText, referenceNode } from '../lib/inline-reference'
+import { agentPrompt, generationDocument, generationPrompt, InlineDocument, InlineReference, inlineReferences, inlineSourceVideo, InlineVideo, promptText, referenceNode, sourceVideoNode } from '../lib/inline-reference'
 import { uploadReferences } from '../lib/upload-references'
 import { useConversationHistory } from './use-conversation-history'
 import { useThreadList } from './use-thread-list'
 
-const useComposer = create<{ hasText: boolean, references: string[] }>(() => ({ hasText: false, references: [] }))
+const useComposer = create<{ hasText: boolean, references: string[], sourceVideo?: string }>(() => ({ hasText: false, references: [] }))
 
 function quoteRestriction(mode: CreationMode, model: VideoModelId, busy: boolean): string | undefined {
   if (busy)
     return '任务处理中'
   if (mode === 'agent')
     return '生成模式下可引用图片'
-  if (mode === 'video' && !isWanModel(model))
-    return '切换到 Wan 模型后可引用图片'
+  if (mode === 'video' && !videoCapabilities(model).modes.includes('reference'))
+    return '切换到支持参考图的视频模型后可引用图片'
+}
+
+function videoQuoteRestriction(mode: CreationMode, model: VideoModelId, busy: boolean, source?: string): string | undefined {
+  if (mode !== 'video' || !videoCapabilities(model).modes.includes('edit'))
+    return '请选择支持视频编辑的模型'
+  if (busy)
+    return '任务处理中'
+  if (source)
+    return '请先移除已添加的源视频'
 }
 
 function sessionIdFromUrl(): string | null {
@@ -82,6 +91,13 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
   const imageSettings = imageModel && normalizeImageSettings(imageModel.capabilities, imageDraft)
   const videoModel = catalogs.video.models.find(item => item.id === selectedModels.video)?.id ?? catalogs.video.defaultId
   const references = useComposer(state => state.references)
+  const sourceVideo = useComposer(state => state.sourceVideo)
+  const [preferredVideoModes, setPreferredVideoModes] = useState<Record<string, VideoMode | undefined>>({})
+  const preferredVideoMode = preferredVideoModes[threadId]
+  function setPreferredVideoMode(value?: VideoMode): void {
+    setPreferredVideoModes(previous => ({ ...previous, [threadId]: value }))
+  }
+  const videoMode = selectVideoMode(videoModel, references.length, !!sourceVideo, preferredVideoMode)
   const [videoDraft, setVideoSettings] = useState<Partial<VideoSettings>>({})
   const videoSettings = normalizeVideoSettings(videoModel, videoDraft)
   const [artifactPreview, setArtifactPreview] = useState<ArtifactPreview>()
@@ -102,6 +118,7 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
         orderedList: false,
       }),
       InlineReference,
+      InlineVideo,
       InlineDocument,
       Placeholder.configure({ placeholder: '描述你的想法，开始创作' }),
     ],
@@ -123,10 +140,11 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
         return true
       },
     },
-    onCreate: () => useComposer.setState({ hasText: false, references: [] }),
+    onCreate: () => useComposer.setState({ hasText: false, references: [], sourceVideo: undefined }),
     onUpdate: ({ editor }) => useComposer.setState({
       hasText: Boolean(promptText(editor)),
       references: inlineReferences(editor),
+      sourceVideo: inlineSourceVideo(editor.getJSON()),
     }),
   })
 
@@ -276,6 +294,19 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
     editor.chain().focus().setTextSelection(editor.state.selection.to).insertContent(referenceNode(file)).run()
   }
 
+  const videoQuoteUnavailable = videoQuoteRestriction(mode, videoModel, busy || !restored, sourceVideo)
+
+  function addSourceVideo(source: string): void {
+    if (!editor || videoQuoteUnavailable)
+      return
+    if (!validVideoSource(source)) {
+      setError('请输入有效的 HTTP(S) 视频链接。')
+      return
+    }
+    setError('')
+    editor.chain().focus().setTextSelection(editor.state.selection.to).insertContent(sourceVideoNode(source)).run()
+  }
+
   async function addLocalFiles(files: File[]): Promise<void> {
     if (!files.length || !editor || upload.current || busy || !restored || (mode !== 'agent' && quoteUnavailable)) {
       return
@@ -285,7 +316,7 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
     setUploading(true)
     setError('')
     try {
-      await uploadReferences(editor, files, threadId, mode, controller)
+      await uploadReferences(editor, files, threadId, mode, controller, mode === 'video' && videoCapabilities(videoModel).modes.includes('edit'))
     }
     catch (cause) {
       if (!controller.signal.aborted) {
@@ -310,7 +341,7 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
     const content = generationPrompt(editor.getJSON())
     const model = selected.id
     const modelName = selected.name
-    if (generationMode === 'video') {
+    if (generationMode === 'video' && videoMode) {
       return {
         modelName,
         input: {
@@ -318,10 +349,12 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
           ...content,
           model,
           settings: videoSettings,
+          videoMode,
+          ...(sourceVideo && { sourceVideo }),
         },
       }
     }
-    if (imageSettings) {
+    if (generationMode === 'image' && imageSettings) {
       return {
         modelName,
         input: {
@@ -380,6 +413,9 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
       setImageSettings(input.settings)
     else
       setVideoSettings(input.settings)
+    setPreferredVideoMode(input.mode === 'video'
+      ? input.videoMode
+      : undefined)
     editor?.commands.setContent(generationDocument(input))
     editor?.commands.focus('end')
   }
@@ -482,6 +518,10 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
     const content = editor && promptText(editor)
     if (!content || !restored || upload.current || operating.current || runs.current.get(threadId)?.pending)
       return
+    if (mode !== 'video' && inlineSourceVideo(editor.getJSON())) {
+      setError('请移除源视频，或切换到视频生成。')
+      return
+    }
     if (mode === 'agent') {
       if (agentImageRestricted) {
         setError('此对话包含参考图，请切换到支持图片的 Agent 模型。')
@@ -648,6 +688,8 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
         setArtifactPreview(preview)
       },
       quoteImage,
+      quoteVideo: addSourceVideo,
+      videoQuoteUnavailable,
       editGeneration,
       retryGeneration,
     },
@@ -668,7 +710,16 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
       image: imageModel && imageSettings
         ? { capabilities: imageModel.capabilities, settings: imageSettings, onChange: setImageSettings }
         : undefined,
-      video: { model: videoModel, settings: videoSettings, onChange: setVideoSettings },
+      video: {
+        model: videoModel,
+        settings: videoSettings,
+        onChange: setVideoSettings,
+        mode: videoMode,
+        modes: videoModeOptions(videoModel, references.length, !!sourceVideo),
+        selectMode: setPreferredVideoMode,
+        addSourceVideo,
+        sourceVideo,
+      },
       changeMode,
       selectModel,
       addLocalFiles,

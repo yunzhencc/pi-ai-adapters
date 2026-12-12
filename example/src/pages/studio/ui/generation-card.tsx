@@ -121,7 +121,7 @@ function requestedRatio(value?: string): number | undefined {
     return width / height
 }
 
-export function GenerationCard({ prompt, details, artifacts, pending, error, disabled, onEdit, onRetry, onPreview, onQuote, quoteUnavailable }: {
+export function GenerationCard({ prompt, details, artifacts, pending, error, disabled, onEdit, onRetry, onPreview, onQuote, quoteUnavailable, onQuoteVideo, videoQuoteUnavailable }: {
   prompt: string
   details?: GenerationDetails
   artifacts: readonly GenerationArtifact[]
@@ -133,6 +133,8 @@ export function GenerationCard({ prompt, details, artifacts, pending, error, dis
   onPreview?: (preview: ArtifactPreview, trigger: HTMLButtonElement) => void
   onQuote?: (file: string) => void
   quoteUnavailable?: string
+  onQuoteVideo?: (file: string) => void
+  videoQuoteUnavailable?: string
 }): JSX.Element {
   const [imageRatios, setImageRatios] = useState<ReadonlyMap<string, number>>(() => new Map())
   const [legacyMedia, setLegacyMedia] = useState<{ width: number, height: number, duration?: number }>()
@@ -239,7 +241,7 @@ export function GenerationCard({ prompt, details, artifacts, pending, error, dis
               <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 ease-in-out group-hover/artifact:opacity-100 group-focus-within/artifact:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100">
                 <Tooltip
                   label={artifact.mode === 'video'
-                    ? '暂不支持引用本地视频'
+                    ? videoQuoteUnavailable ?? (onQuoteVideo ? '引用为源视频' : '暂不支持引用本地视频')
                     : quoteUnavailable ?? '引用到对话'}
                 >
                   <ActionIcon
@@ -249,8 +251,12 @@ export function GenerationCard({ prompt, details, artifacts, pending, error, dis
                     aria-label={`引用${artifact.mode === 'image'
                       ? '图片'
                       : '视频'} ${index + 1} 到对话`}
-                    aria-disabled={artifact.mode === 'video' || !onQuote || !!quoteUnavailable}
+                    aria-disabled={artifact.mode === 'video'
+                      ? !onQuoteVideo || !!videoQuoteUnavailable
+                      : !onQuote || !!quoteUnavailable}
                     onClick={() => {
+                      if (artifact.mode === 'video' && !videoQuoteUnavailable)
+                        onQuoteVideo?.(artifact.file)
                       if (artifact.mode === 'image' && !quoteUnavailable)
                         onQuote?.(artifact.file)
                     }}

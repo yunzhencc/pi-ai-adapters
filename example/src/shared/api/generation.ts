@@ -1,4 +1,4 @@
-import type { ImageSettings, VideoSettings } from '../model'
+import type { ImageSettings, VideoMode, VideoSettings } from '../model'
 
 export type GenerationInput = {
   prompt: string
@@ -10,11 +10,27 @@ export type GenerationInput = {
   settings: ImageSettings
 } | {
   mode: 'video'
+  videoMode?: VideoMode
+  sourceVideo?: string
   settings: VideoSettings
 })
 
 export const maxGenerationReferences = 4
 export const maxReferenceFileBytes = 20 * 1024 * 1024
+
+export const maxSourceVideoBytes = 7 * 1024 * 1024
+export const localVideoSource = /^[a-f0-9-]{36}\.(mp4|mov)$/
+
+export function validVideoSource(source: unknown): source is string {
+  if (typeof source !== 'string' || source.length > 4096)
+    return false
+  if (localVideoSource.test(source))
+    return true
+  const url = URL.canParse(source)
+    ? new URL(source)
+    : undefined
+  return !!url && ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password
+}
 
 export interface ReferencePosition {
   offset: number

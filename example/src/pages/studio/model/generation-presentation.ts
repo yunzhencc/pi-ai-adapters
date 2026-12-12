@@ -1,5 +1,6 @@
 import type { GenerationDetails, GenerationInput } from '@/shared/api'
 import type { ImageSettings } from '@/shared/model'
+import { videoModeLabels } from '@/shared/model'
 
 export const imageGenerationModeLabels = {
   single: '单图',
@@ -46,10 +47,16 @@ export function generationSummary(input: GenerationInput): string {
       count,
     ].filter(Boolean).join(' · ')
   }
+  const mode = input.videoMode
   return [
-    ratio,
+    mode && videoModeLabels[mode],
+    mode === 'edit' || mode === 'image' || mode === 'start-end'
+      ? undefined
+      : ratio,
     input.settings.resolution,
-    `${input.settings.duration}s`,
+    mode === 'edit'
+      ? undefined
+      : `${input.settings.duration}s`,
     count,
   ].filter(Boolean).join(' · ')
 }

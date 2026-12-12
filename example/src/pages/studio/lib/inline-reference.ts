@@ -3,15 +3,16 @@ import type { Editor, JSONContent } from '@tiptap/react'
 import type { DocumentAttachment, DocumentPosition, GenerationInput, ReferencePosition } from '@/shared/api'
 import { NodeSelection, Plugin, TextSelection } from '@tiptap/pm/state'
 import { Node } from '@tiptap/react'
-import { validReferencePositions } from '@/shared/api'
+import { validReferencePositions, validVideoSource } from '@/shared/api'
 
 const name = 'imageReference'
 const documentName = 'documentReference'
+const videoName = 'videoReference'
 const caretStop = '\u200B'
 const documentIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 
 function isInlineAttachment(node: ProseMirrorNode | null): boolean {
-  return node?.type.name === name || node?.type.name === documentName
+  return node?.type.name === name || node?.type.name === documentName || node?.type.name === videoName
 }
 
 function stripCaretStops(text: string): string {
@@ -32,6 +33,64 @@ export function referenceNode(file: string, index?: number): JSONContent {
       : { file, index },
   }
 }
+
+export function sourceVideoNode(source: string): JSONContent {
+  return {
+    type: videoName,
+    attrs: { source },
+  }
+}
+
+export function inlineSourceVideo(doc: JSONContent): string | undefined {
+  for (const block of doc.content ?? []) {
+    for (const node of block.content ?? []) {
+      if (node.type === videoName && validVideoSource(node.attrs?.source))
+        return node.attrs.source
+    }
+  }
+}
+
+export const InlineVideo = Node.create({
+  name: videoName,
+  inline: true,
+  group: 'inline',
+  atom: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      source: {
+        default: '',
+        rendered: false,
+        parseHTML: element => element.getAttribute('data-source-video'),
+      },
+    }
+  },
+  parseHTML() {
+    return [
+      {
+        tag: 'span[data-source-video]',
+        getAttrs: element => validVideoSource(element.getAttribute('data-source-video'))
+          ? null
+          : false,
+      },
+    ]
+  },
+  renderText() {
+    return ''
+  },
+  renderHTML({ node }) {
+    return [
+      'span',
+      {
+        'class': 'attachment-chip editable-attachment mx-0.5 mb-1 px-1.5 align-middle',
+        'contenteditable': 'false',
+        'data-source-video': node.attrs.source,
+        'aria-label': '源视频',
+      },
+      '源视频',
+    ]
+  },
+})
 
 export function documentReferenceNode(attachment: DocumentAttachment): JSONContent {
   return {
@@ -188,7 +247,7 @@ function serializePrompt(doc: JSONContent, documents: DocumentAttachment[]): {
   }
 }
 
-export function generationDocument({ prompt, references = [], referencePositions }: GenerationPrompt): JSONContent {
+export function generationDocument({ prompt, references = [], referencePositions, sourceVideo }: GenerationPrompt & { sourceVideo?: string }): JSONContent {
   const paragraphs: JSONContent[] = []
   let content: JSONContent[] = []
   function appendText(value: string): void {
@@ -213,6 +272,8 @@ export function generationDocument({ prompt, references = [], referencePositions
   appendText(prompt.slice(cursor))
   if (!valid)
     content.push(...references.map((file, index) => referenceNode(file, index + 1)))
+  if (validVideoSource(sourceVideo))
+    content.push(sourceVideoNode(sourceVideo))
   paragraphs.push({ type: 'paragraph', content })
   return { type: 'doc', content: paragraphs }
 }
