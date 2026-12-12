@@ -1,46 +1,36 @@
 import type { JSX } from 'react'
+import type { ModelProviderConnection, ModelProviderConnectionValues, ModelProviderId } from '@/shared/model/model-provider-config'
 import { Button, Group, Modal, PasswordInput, Select, Skeleton, Stack, TextInput } from '@mantine/core'
 import { useForm } from '@mantine/form'
 import { notifications } from '@mantine/notifications'
 import { useEffect, useState } from 'react'
+import { modelProviderDefinitions } from '@/shared/model/model-provider-config'
 import { ConsoleLayout } from './console-layout'
 import qiniuLogo from './qiniu-color.svg'
+import volcengineLogo from './volcengine-color.svg'
 
-const providerName = '七牛云'
+const providerLogos = { qiniu: qiniuLogo, volcengine: volcengineLogo }
 const cardClass = 'grid aspect-video min-w-0 place-content-center justify-items-center rounded-xl border bg-[#232323] px-3 text-center text-[#f1f1f2]'
 
-interface Connection {
-  displayName: string
-  baseUrl: string
-  hasApiKey: boolean
-  saved: boolean
-}
+type FormValues = Omit<ModelProviderConnectionValues, 'provider'>
 
-interface ConnectionValues {
-  displayName: string
-  baseUrl: string
-  apiKey: string
-}
-
-async function requestConnection(values?: ConnectionValues): Promise<Connection> {
-  const response = await fetch('/api/model-provider-config', values && {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(values),
-  })
+async function requestConfig<Result>(options?: RequestInit): Promise<Result> {
+  const response = await fetch('/api/model-provider-config', options)
   const result = await response.json().catch(() => null)
   if (!response.ok || !result)
     throw new Error(result?.error ?? '无法访问供应商配置。')
-  return result.connection
+  return result
 }
 
 export function ModelProvidersConsole(): JSX.Element {
-  const [connection, setConnection] = useState<Connection>()
+  const [connections, setConnections] = useState<ModelProviderConnection[]>()
   const [attempt, setAttempt] = useState(0)
   const [loadError, setLoadError] = useState('')
   const [opened, setOpened] = useState(false)
-  const [selected, setSelected] = useState(false)
-  const form = useForm<ConnectionValues>({
+  const [selected, setSelected] = useState<ModelProviderId | null>(null)
+  const connection = connections?.find(item => item.provider === selected)
+  const available = connections?.filter(item => !item.saved) ?? []
+  const form = useForm<FormValues>({
     mode: 'uncontrolled',
     initialValues: { displayName: '', baseUrl: '', apiKey: '' },
     validate: {
@@ -50,15 +40,17 @@ export function ModelProvidersConsole(): JSX.Element {
           ? null
           : '请输入有效的 HTTPS API 地址。'
       },
-      apiKey: value => value.trim() || connection?.hasApiKey ? null : '请输入 API Key。',
+      apiKey: value => value.trim() || connection?.hasApiKey
+        ? null
+        : '请输入 API Key。',
     },
   })
 
   useEffect(() => {
     let active = true
-    void requestConnection().then((result) => {
+    void requestConfig<{ connections: ModelProviderConnection[] }>().then((result) => {
       if (active)
-        setConnection(result)
+        setConnections(result.connections)
     }).catch((error: Error) => {
       if (active)
         setLoadError(error.message)
@@ -68,11 +60,9 @@ export function ModelProvidersConsole(): JSX.Element {
     }
   }, [attempt])
 
-  function open(): void {
-    if (!connection)
-      return
-    setSelected(connection.saved)
-    form.setInitialValues({ displayName: connection.displayName, baseUrl: connection.baseUrl, apiKey: '' })
+  function open(item?: ModelProviderConnection): void {
+    setSelected(item?.provider ?? null)
+    form.setInitialValues({ displayName: item?.displayName ?? '', baseUrl: item?.baseUrl ?? '', apiKey: '' })
     form.reset()
     setOpened(true)
   }
@@ -82,9 +72,18 @@ export function ModelProvidersConsole(): JSX.Element {
     setOpened(false)
   }
 
-  async function save(values: ConnectionValues): Promise<void> {
+  async function save(values: FormValues): Promise<void> {
+    if (!selected)
+      return
     try {
-      setConnection(await requestConnection(values))
+      const { connection: saved } = await requestConfig<{ connection: ModelProviderConnection }>({
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...values, provider: selected } satisfies ModelProviderConnectionValues),
+      })
+      setConnections(items => items?.map(item => item.provider === saved.provider
+        ? saved
+        : item))
       close()
       notifications.show({
         message: '保存成功',
@@ -117,39 +116,45 @@ export function ModelProvidersConsole(): JSX.Element {
         {loadError && (
           <Group gap="xs" className="mb-4">
             <span role="alert" className="text-sm text-[#ffaaa7]">{loadError}</span>
-            <Button size="compact-xs" variant="subtle" onClick={() => {
-              setLoadError('')
-              setAttempt(value => value + 1)
-            }}
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              onClick={() => {
+                setLoadError('')
+                setAttempt(value => value + 1)
+              }}
             >
               重试
             </Button>
           </Group>
         )}
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
-          {!connection && !loadError && (
+          {!connections && !loadError && (
             <div role="status" className={`${cardClass} gap-2 border-white/6`}>
               <span className="sr-only">正在读取供应商配置…</span>
               <Skeleton aria-hidden="true" width={76} height={16} />
               <Skeleton aria-hidden="true" width={104} height={10} />
             </div>
           )}
-          {connection && !connection.saved && (
-            <button type="button" aria-haspopup="dialog" className={`${cardClass} cursor-pointer gap-1 border-dashed border-white/20 text-sm hover:bg-[#2d2d2d]`} onClick={open}>
+          {available.length > 0 && (
+            <button type="button" aria-haspopup="dialog" className={`${cardClass} cursor-pointer gap-1 border-dashed border-white/20 text-sm hover:bg-[#2d2d2d]`} onClick={() => open()}>
               <span aria-hidden="true" className="text-[26px] leading-none text-[#a7a7aa]">+</span>
               添加供应商
             </button>
           )}
-          {connection?.saved && (
-            <button type="button" aria-haspopup="dialog" aria-label={`编辑 ${connection.displayName || providerName}`} className={`${cardClass} cursor-pointer gap-1.5 border-white/6 hover:bg-[#2d2d2d]`} onClick={open}>
-              <span className="flex max-w-full items-center gap-2">
-                <img src={qiniuLogo} alt="" className="size-6 shrink-0 rounded-md bg-[#252d3b] p-1" />
-                <strong className="truncate text-sm">{connection.displayName || providerName}</strong>
-              </span>
-              <span className="max-w-full truncate text-xs text-[#a5a5aa]">{connection.baseUrl}</span>
-              <span className="text-[11px] text-[#a5a5aa]">{connection.hasApiKey ? '已配置' : '未配置'}</span>
-            </button>
-          )}
+          {connections?.filter(item => item.saved).map((item) => {
+            const name = item.displayName || modelProviderDefinitions[item.provider].name
+            return (
+              <button key={item.provider} type="button" aria-haspopup="dialog" aria-label={`编辑 ${name}`} className={`${cardClass} cursor-pointer gap-1.5 border-white/6 hover:bg-[#2d2d2d]`} onClick={() => open(item)}>
+                <span className="flex max-w-full items-center gap-2">
+                  <img src={providerLogos[item.provider]} alt="" className="size-6 shrink-0 rounded-md bg-[#252d3b] p-1" />
+                  <strong className="truncate text-sm">{name}</strong>
+                </span>
+                <span className="max-w-full truncate text-xs text-[#a5a5aa]">{item.baseUrl}</span>
+                <span className="text-[11px] text-[#a5a5aa]">{item.hasApiKey ? '已配置' : '未配置'}</span>
+              </button>
+            )
+          })}
         </div>
       </main>
       <Modal
@@ -158,7 +163,7 @@ export function ModelProvidersConsole(): JSX.Element {
         onClose={close}
         closeOnClickOutside={!form.submitting}
         closeOnEscape={!form.submitting}
-        closeButtonProps={{ 'aria-label': '关闭', disabled: form.submitting }}
+        closeButtonProps={{ 'aria-label': '关闭', 'disabled': form.submitting }}
         title={connection?.saved ? '编辑供应商' : '添加供应商'}
       >
         <form noValidate onSubmit={form.onSubmit(save)}>
@@ -166,12 +171,24 @@ export function ModelProvidersConsole(): JSX.Element {
             <Select
               label="供应商"
               placeholder="请选择供应商"
+              comboboxProps={{ withinPortal: false }}
               withAsterisk
               allowDeselect={false}
-              data={[{ value: 'qiniu', label: providerName }]}
-              value={selected ? 'qiniu' : null}
+              data={(connection?.saved
+                ? [connection]
+                : available).map(item => ({
+                value: item.provider,
+                label: modelProviderDefinitions[item.provider].name,
+              }))}
+              value={selected}
               disabled={connection?.saved || form.submitting}
-              onChange={value => setSelected(value === 'qiniu')}
+              onChange={(value) => {
+                const item = available.find(item => item.provider === value)
+                setSelected(item?.provider ?? null)
+                form.setFieldValue('baseUrl', item?.baseUrl ?? '')
+                form.setFieldValue('apiKey', '')
+                form.clearFieldError('submit')
+              }}
             />
             <TextInput label="显示名称（选填）" maxLength={80} placeholder="默认使用供应商名称" disabled={form.submitting} key={form.key('displayName')} {...form.getInputProps('displayName')} />
             {selected && (

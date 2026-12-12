@@ -14,9 +14,11 @@ import { Route as ConsoleRouteImport } from './routes/console'
 import { Route as ApiHistoryRouteImport } from './routes/api.history'
 import { Route as ApiImagesRouteImport } from './routes/api.images'
 import { Route as ApiModelProviderConfigRouteImport } from './routes/api.model-provider-config'
+import { Route as ApiModelSettingsRouteImport } from './routes/api.model-settings'
 import { Route as ApiStorageConfigsRouteImport } from './routes/api.storage-configs'
 import { Route as ApiUploadsRouteImport } from './routes/api.uploads'
 import { Route as ApiVideosRouteImport } from './routes/api.videos'
+import { Route as ConsoleModelsRouteImport } from './routes/console_.models'
 import { Route as ConsoleProvidersRouteImport } from './routes/console_.providers'
 
 const IndexRoute = IndexRouteImport.update({
@@ -44,6 +46,11 @@ const ApiModelProviderConfigRoute = ApiModelProviderConfigRouteImport.update({
   path: '/api/model-provider-config',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiModelSettingsRoute = ApiModelSettingsRouteImport.update({
+  id: '/api/model-settings',
+  path: '/api/model-settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiStorageConfigsRoute = ApiStorageConfigsRouteImport.update({
   id: '/api/storage-configs',
   path: '/api/storage-configs',
@@ -59,6 +66,11 @@ const ApiVideosRoute = ApiVideosRouteImport.update({
   path: '/api/videos',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ConsoleModelsRoute = ConsoleModelsRouteImport.update({
+  id: '/console_/models',
+  path: '/console/models',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ConsoleProvidersRoute = ConsoleProvidersRouteImport.update({
   id: '/console_/providers',
   path: '/console/providers',
@@ -71,9 +83,11 @@ export interface FileRoutesByFullPath {
   '/api/history': typeof ApiHistoryRoute
   '/api/images': typeof ApiImagesRoute
   '/api/model-provider-config': typeof ApiModelProviderConfigRoute
+  '/api/model-settings': typeof ApiModelSettingsRoute
   '/api/storage-configs': typeof ApiStorageConfigsRoute
   '/api/uploads': typeof ApiUploadsRoute
   '/api/videos': typeof ApiVideosRoute
+  '/console/models': typeof ConsoleModelsRoute
   '/console/providers': typeof ConsoleProvidersRoute
 }
 export interface FileRoutesByTo {
@@ -82,9 +96,11 @@ export interface FileRoutesByTo {
   '/api/history': typeof ApiHistoryRoute
   '/api/images': typeof ApiImagesRoute
   '/api/model-provider-config': typeof ApiModelProviderConfigRoute
+  '/api/model-settings': typeof ApiModelSettingsRoute
   '/api/storage-configs': typeof ApiStorageConfigsRoute
   '/api/uploads': typeof ApiUploadsRoute
   '/api/videos': typeof ApiVideosRoute
+  '/console/models': typeof ConsoleModelsRoute
   '/console/providers': typeof ConsoleProvidersRoute
 }
 export interface FileRoutesById {
@@ -94,9 +110,11 @@ export interface FileRoutesById {
   '/api/history': typeof ApiHistoryRoute
   '/api/images': typeof ApiImagesRoute
   '/api/model-provider-config': typeof ApiModelProviderConfigRoute
+  '/api/model-settings': typeof ApiModelSettingsRoute
   '/api/storage-configs': typeof ApiStorageConfigsRoute
   '/api/uploads': typeof ApiUploadsRoute
   '/api/videos': typeof ApiVideosRoute
+  '/console_/models': typeof ConsoleModelsRoute
   '/console_/providers': typeof ConsoleProvidersRoute
 }
 export interface FileRouteTypes {
@@ -107,9 +125,11 @@ export interface FileRouteTypes {
     | '/api/history'
     | '/api/images'
     | '/api/model-provider-config'
+    | '/api/model-settings'
     | '/api/storage-configs'
     | '/api/uploads'
     | '/api/videos'
+    | '/console/models'
     | '/console/providers'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -118,9 +138,11 @@ export interface FileRouteTypes {
     | '/api/history'
     | '/api/images'
     | '/api/model-provider-config'
+    | '/api/model-settings'
     | '/api/storage-configs'
     | '/api/uploads'
     | '/api/videos'
+    | '/console/models'
     | '/console/providers'
   id:
     | '__root__'
@@ -129,9 +151,11 @@ export interface FileRouteTypes {
     | '/api/history'
     | '/api/images'
     | '/api/model-provider-config'
+    | '/api/model-settings'
     | '/api/storage-configs'
     | '/api/uploads'
     | '/api/videos'
+    | '/console_/models'
     | '/console_/providers'
   fileRoutesById: FileRoutesById
 }
@@ -141,9 +165,11 @@ export interface RootRouteChildren {
   ApiHistoryRoute: typeof ApiHistoryRoute
   ApiImagesRoute: typeof ApiImagesRoute
   ApiModelProviderConfigRoute: typeof ApiModelProviderConfigRoute
+  ApiModelSettingsRoute: typeof ApiModelSettingsRoute
   ApiStorageConfigsRoute: typeof ApiStorageConfigsRoute
   ApiUploadsRoute: typeof ApiUploadsRoute
   ApiVideosRoute: typeof ApiVideosRoute
+  ConsoleModelsRoute: typeof ConsoleModelsRoute
   ConsoleProvidersRoute: typeof ConsoleProvidersRoute
 }
 
@@ -184,6 +210,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiModelProviderConfigRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/model-settings': {
+      id: '/api/model-settings'
+      path: '/api/model-settings'
+      fullPath: '/api/model-settings'
+      preLoaderRoute: typeof ApiModelSettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/storage-configs': {
       id: '/api/storage-configs'
       path: '/api/storage-configs'
@@ -205,6 +238,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiVideosRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/console_/models': {
+      id: '/console_/models'
+      path: '/console/models'
+      fullPath: '/console/models'
+      preLoaderRoute: typeof ConsoleModelsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/console_/providers': {
       id: '/console_/providers'
       path: '/console/providers'
@@ -221,9 +261,11 @@ const rootRouteChildren: RootRouteChildren = {
   ApiHistoryRoute: ApiHistoryRoute,
   ApiImagesRoute: ApiImagesRoute,
   ApiModelProviderConfigRoute: ApiModelProviderConfigRoute,
+  ApiModelSettingsRoute: ApiModelSettingsRoute,
   ApiStorageConfigsRoute: ApiStorageConfigsRoute,
   ApiUploadsRoute: ApiUploadsRoute,
   ApiVideosRoute: ApiVideosRoute,
+  ConsoleModelsRoute: ConsoleModelsRoute,
   ConsoleProvidersRoute: ConsoleProvidersRoute,
 }
 export const routeTree = rootRouteImport

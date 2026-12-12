@@ -16,6 +16,7 @@ import StarterKit from '@tiptap/starter-kit'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { maxGenerationReferences, validVideoSource } from '@/shared/api'
+import { findCatalogModel, modelSelectionKey } from '@/shared/api/catalogs'
 import { normalizeImageSettings, normalizeVideoSettings, selectVideoMode, videoCapabilities, videoModeOptions, videoSubmitRestriction } from '@/shared/model'
 import { requestAutomaticTitle } from '../api/automatic-title'
 import { HistoryError, historyRequest } from '../api/history'
@@ -99,16 +100,19 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
   const draftKey = `${threadId}:${mode}`
   const restored = historyRestored && restoredDraftKey === draftKey
   const modelCatalog = catalogs[mode]
-  const modelId = selectedModels[mode] ?? modelCatalog?.defaultId
-  const model = modelCatalog?.models.find(item => item.id === modelId)
-  const imageModel = catalogs.image.models.find(item => item.id === (selectedModels.image ?? catalogs.image.defaultId))
+  const agentModel = findCatalogModel(catalogs.agent?.models ?? [], selectedModels.agent ?? catalogs.agent?.defaultId)
+  const imageModel = findCatalogModel(catalogs.image.models, selectedModels.image ?? catalogs.image.defaultId)
+  const selectedVideoModel = findCatalogModel(catalogs.video.models, selectedModels.video ?? catalogs.video.defaultId)
+  const model = { agent: agentModel, image: imageModel, video: selectedVideoModel }[mode]
   const [imageDraft, setImageSettings] = useState<Partial<ImageSettings>>({})
   const imageSettings = imageModel && normalizeImageSettings(imageModel.capabilities, imageDraft)
-  const videoModel = catalogs.video.models.find(item => item.id === selectedModels.video)?.id ?? catalogs.video.defaultId
+  const videoModel = selectedVideoModel?.id ?? 'alibaba/wan-3.0-prime'
   const references = useComposer(state => state.references)
   const sourceVideos = useComposer(state => state.sourceVideos)
   const { maxImageReferences, maxVideoReferences } = videoCapabilities(videoModel)
-  const imageReferenceLimit = mode === 'video' ? maxImageReferences : maxGenerationReferences
+  const imageReferenceLimit = mode === 'video'
+    ? maxImageReferences
+    : maxGenerationReferences
   const [preferredVideoModes, setPreferredVideoModes] = useState<Record<string, VideoMode | undefined>>({})
   const preferredVideoMode = preferredVideoModes[threadId]
   function setPreferredVideoMode(value?: VideoMode): void {
@@ -324,7 +328,7 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
     }
   }, [historyKey, isReady, threadId])
 
-  const agentAcceptsImages = catalogs.agent?.models.find(item => item.id === modelId)?.acceptsImages
+  const agentAcceptsImages = agentModel?.acceptsImages
   const agentImageRestricted = mode === 'agent' && !agentAcceptsImages
     && (references.length > 0 || historyMessages.some(message => message.references?.length))
   const quoteUnavailable = quoteRestriction(mode, videoModel, busy || !restored)
@@ -378,12 +382,12 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
   function selectModel(id: string): void {
     setSelectedModels(items => ({ ...items, [mode]: id }))
     if (mode === 'image') {
-      const selected = catalogs.image.models.find(item => item.id === id)
+      const selected = findCatalogModel(catalogs.image.models, id)
       if (selected)
         setImageSettings(previous => normalizeImageSettings(selected.capabilities, previous))
     }
     if (mode === 'video') {
-      const selected = catalogs.video.models.find(item => item.id === id)
+      const selected = findCatalogModel(catalogs.video.models, id)
       if (selected)
         setVideoSettings(previous => normalizeVideoSettings(selected.id, previous))
     }
@@ -476,8 +480,9 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
   }
 
   function currentGeneration(generationMode: 'image' | 'video'): GenerationDetails | undefined {
-    const selected = catalogs[generationMode].models.find(item => item.id === selectedModels[generationMode])
-      ?? catalogs[generationMode].models.find(item => item.id === catalogs[generationMode].defaultId)
+    const selected = generationMode === 'image'
+      ? imageModel
+      : selectedVideoModel
     if (!selected || !editor)
       return
     const content = generationPrompt(editor.getJSON())
@@ -490,6 +495,7 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
           mode: generationMode,
           ...content,
           model,
+          provider: selected.provider,
           settings: videoSettings,
           videoMode,
           ...(sourceVideos.length && { sourceVideos }),
@@ -503,6 +509,7 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
           mode: generationMode,
           ...content,
           model,
+          provider: selected.provider,
           settings: imageSettings,
         },
       }
@@ -549,8 +556,10 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
   async function editGeneration({ input }: GenerationDetails): Promise<void> {
     if (!await changeMode(input.mode) || activeThread.current !== threadId)
       return
-    const selected = catalogs[input.mode].models.find(item => item.id === input.model)
-    setSelectedModels(items => ({ ...items, [input.mode]: selected?.id }))
+    setSelectedModels(items => ({
+      ...items,
+      [input.mode]: modelSelectionKey({ id: input.model, provider: input.provider }),
+    }))
     if (input.mode === 'image')
       setImageSettings(input.settings)
     else
@@ -672,6 +681,10 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
       await sendAgent()
     }
     else {
+      if (!model) {
+        setError('请选择可用的生成模型。')
+        return
+      }
       const restriction = mode === 'video' && videoMode && videoSubmitRestriction(videoMode, sourceVideos.length)
       if (restriction) {
         setError(restriction)

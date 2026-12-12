@@ -4,7 +4,9 @@ import type { ComposerState } from '../model/studio-state'
 import { ActionIcon, Group, Menu, ScrollArea, Text, ThemeIcon, Tooltip } from '@mantine/core'
 import { useRef } from 'react'
 import { maxGenerationReferences } from '@/shared/api'
+import { modelSelectionKey } from '@/shared/api/catalogs'
 import { videoCapabilities } from '@/shared/model'
+import { modelProviderLabel } from '@/shared/model/model-settings'
 import { documentFileAccept } from '../lib/upload-references'
 import { creationModes, generationModes, modeKeys } from '../model/creation-mode'
 import { ComposerIcon } from './composer-icon'
@@ -79,6 +81,90 @@ function CreationModeMenu({ mode, savedMode, disabled, onChange }: {
   )
 }
 
+function StudioModelMenu({ mode, modelCatalog, model, busy, selectModel }: Pick<ComposerState, 'mode' | 'modelCatalog' | 'model' | 'busy' | 'selectModel'>): JSX.Element {
+  if (!modelCatalog?.models.length) {
+    return (
+      <Text size="xs" c="dimmed">
+        {mode === 'agent'
+          ? '本地演示'
+          : '暂无可用模型'}
+      </Text>
+    )
+  }
+
+  const selected = model
+    ? modelSelectionKey(model)
+    : ''
+  return (
+    <Menu
+      position="top-start"
+      width="min(400px, calc(100vw - 24px))"
+      radius={12}
+      shadow="md"
+      offset={8}
+      middlewares={{
+        size: { padding: 8 },
+        shift: { padding: 8 },
+        flip: { padding: 8 },
+      }}
+    >
+      <Menu.Target>
+        <ComposerModeButton
+          className="model-trigger min-w-0! px-2! [@media(max-width:640px)]:[.composer-tools[data-video]_&]:max-w-[45%]"
+          classNames={{ label: 'min-w-0 text-ellipsis' }}
+          disabled={busy}
+          aria-label={`${creationModes[mode]} 模型：${model?.id ?? '请选择'}`}
+          title={model?.provider
+            ? `${model.name} · ${modelProviderLabel(model.provider)}`
+            : model?.name}
+          leftSection={<ComposerIcon name="model" size={18} />}
+          rightSection={<ComposerIcon name="chevron" size={12} />}
+        >
+          {model?.name ?? '选择模型'}
+        </ComposerModeButton>
+      </Menu.Target>
+      <Menu.Dropdown
+        className="flex flex-col border-[#38393b]! bg-[#242526]! py-[5px]! ps-[5px]! pe-0!"
+        aria-label={`选择 ${creationModes[mode]} 模型`}
+      >
+        <Text component="div" className="shrink-0" size="sm" fw={600} c="inherit" px="sm" pt={12} pb={8}>
+          选择
+          {creationModes[mode]}
+          模型
+        </Text>
+        {modelCatalog.provider && <Menu.Label className="shrink-0">{modelCatalog.provider}</Menu.Label>}
+        <ScrollArea.Autosize className="min-h-0 max-h-[min(45dvh,360px)]" type="auto" scrollbarSize={6} scrollbars="y" offsetScrollbars="y">
+          <Menu.RadioGroup value={selected} onChange={selectModel}>
+            {modelCatalog.models.map(item => (
+              <Menu.RadioItem
+                key={modelSelectionKey(item)}
+                value={modelSelectionKey(item)}
+                closeMenuOnClick
+                classNames={{
+                  item: 'min-h-[34px] rounded-[7px]! px-2! text-[#eeede8]!',
+                  itemIndicator: 'hidden!',
+                  itemLabel: 'min-w-0',
+                }}
+                rightSection={modelSelectionKey(item) === selected && <ComposerIcon name="check" size={16} />}
+              >
+                <div className="flex items-center gap-3">
+                  <ThemeIcon size={36} radius={12} bg="rgb(255 255 255 / 8%)" c="inherit" className="shrink-0">
+                    <ComposerIcon name="model" size={18} />
+                  </ThemeIcon>
+                  <div className="min-w-0">
+                    <Text size="sm" truncate title={item.id}>{item.name}</Text>
+                    {item.provider && <Text size="xs" c="dimmed" truncate>{modelProviderLabel(item.provider)}</Text>}
+                  </div>
+                </div>
+              </Menu.RadioItem>
+            ))}
+          </Menu.RadioGroup>
+        </ScrollArea.Autosize>
+      </Menu.Dropdown>
+    </Menu>
+  )
+}
+
 export function StudioComposer({
   editor,
   mode,
@@ -142,82 +228,29 @@ export function StudioComposer({
                   radius={10}
                   className="[--ai-size:var(--control-size)]! [@media(hover:hover)]:enabled:hover:bg-[#ffffff12]!"
                   aria-label={supportsLocalVideo ? '上传参考图或源视频' : uploadLabels[mode]}
-                  title={mode === 'agent' ? undefined : supportsLocalVideo ? '上传参考图或源视频' : uploadLabels[mode]}
-                  disabled={busy || (mode !== 'agent' && referenceCount >= (mode === 'video' ? video.maxImageReferences : maxGenerationReferences) && (!supportsLocalVideo || video.videoCount >= video.maxVideoReferences))}
+                  title={mode === 'agent'
+                    ? undefined
+                    : supportsLocalVideo ? '上传参考图或源视频' : uploadLabels[mode]}
+                  disabled={busy || (mode !== 'agent' && referenceCount >= (mode === 'video'
+                    ? video.maxImageReferences
+                    : maxGenerationReferences) && (!supportsLocalVideo || video.videoCount >= video.maxVideoReferences))}
                   onMouseDown={event => event.preventDefault()}
                   onClick={() => filePicker.current?.click()}
                 >
-                  <ComposerIcon name="plus" size={mode === 'agent' ? 16 : 18} />
+                  <ComposerIcon
+                    name="plus"
+                    size={mode === 'agent'
+                      ? 16
+                      : 18}
+                  />
                 </ActionIcon>
               </Tooltip>
             </>
           )}
           {restored && <CreationModeMenu mode={mode} savedMode={savedMode} disabled={busy} onChange={nextMode => void changeMode(nextMode)} />}
-          {restored && (modelCatalog && model
-            ? (
-                <Menu
-                  position="top-start"
-                  width="min(400px, calc(100vw - 24px))"
-                  radius={12}
-                  shadow="md"
-                  offset={8}
-                  middlewares={{
-                    size: { padding: 8 },
-                    shift: { padding: 8 },
-                    flip: { padding: 8 },
-                  }}
-                >
-                  <Menu.Target>
-                    <ComposerModeButton
-                      className="model-trigger min-w-0! px-2! [@media(max-width:640px)]:[.composer-tools[data-video]_&]:max-w-[45%]"
-                      classNames={{ label: 'min-w-0 text-ellipsis' }}
-                      disabled={busy}
-                      aria-label={`${creationModes[mode]} 模型：${model.id}`}
-                      title={model.name}
-                      leftSection={<ComposerIcon name="model" size={18} />}
-                      rightSection={<ComposerIcon name="chevron" size={12} />}
-                    >
-                      {model.name}
-                    </ComposerModeButton>
-                  </Menu.Target>
-                  <Menu.Dropdown
-                    className="flex flex-col border-[#38393b]! bg-[#242526]! py-[5px]! ps-[5px]! pe-0!"
-                    aria-label={`选择 ${creationModes[mode]} 模型`}
-                  >
-                    <Text component="div" className="shrink-0" size="sm" fw={600} c="inherit" px="sm" pt={12} pb={8}>
-                      选择
-                      {creationModes[mode]}
-                      模型
-                    </Text>
-                    <Menu.Label className="shrink-0">{modelCatalog.provider}</Menu.Label>
-                    <ScrollArea.Autosize className="min-h-0 max-h-[min(45dvh,360px)]" type="auto" scrollbarSize={6} scrollbars="y" offsetScrollbars="y">
-                      <Menu.RadioGroup value={model.id} onChange={selectModel}>
-                        {modelCatalog.models.map(item => (
-                          <Menu.RadioItem
-                            key={item.id}
-                            value={item.id}
-                            closeMenuOnClick
-                            classNames={{
-                              item: 'min-h-[34px] rounded-[7px]! px-2! text-[#eeede8]!',
-                              itemIndicator: 'hidden!',
-                              itemLabel: 'min-w-0',
-                            }}
-                            rightSection={item.id === model.id && <ComposerIcon name="check" size={16} />}
-                          >
-                            <div className="flex items-center gap-3">
-                              <ThemeIcon size={36} radius={12} bg="rgb(255 255 255 / 8%)" c="inherit" className="shrink-0">
-                                <ComposerIcon name="model" size={18} />
-                              </ThemeIcon>
-                              <Text size="sm" truncate title={item.id} className="min-w-0">{item.name}</Text>
-                            </div>
-                          </Menu.RadioItem>
-                        ))}
-                      </Menu.RadioGroup>
-                    </ScrollArea.Autosize>
-                  </Menu.Dropdown>
-                </Menu>
-              )
-            : <Text size="xs" c="dimmed">本地演示</Text>)}
+          {restored && (
+            <StudioModelMenu mode={mode} modelCatalog={modelCatalog} model={model} busy={busy} selectModel={selectModel} />
+          )}
           {mode === 'image' && image && (
             <ImageParameters
               capabilities={image.capabilities}
@@ -226,7 +259,7 @@ export function StudioComposer({
               onChange={image.onChange}
             />
           )}
-          {mode === 'video' && (
+          {mode === 'video' && model && (
             <>
               <VideoModeMenu disabled={busy} activeMode={video.mode} modes={video.modes} onChange={video.selectMode} />
               <VideoParameters model={video.model} settings={video.settings} mode={video.mode} disabled={busy} onChange={video.onChange} />
@@ -240,7 +273,7 @@ export function StudioComposer({
             className="size-(--control-size)! min-w-(--control-size)! min-h-(--control-size)! rounded-xl! border-0! bg-white! text-black! transition-[background-color,color] duration-[120ms] ease-[ease] enabled:hover:bg-[#ebebec]! disabled:bg-white/7! disabled:text-white/30!"
             aria-label="发送"
             title="发送（⌘/Ctrl + Enter）"
-            disabled={!restored || !hasText || busy || (mode === 'video' && !video.mode)}
+            disabled={!restored || !hasText || busy || (mode !== 'agent' && !model) || (mode === 'video' && !video.mode)}
           >
             <ComposerIcon name="send" size={18} />
           </ActionIcon>

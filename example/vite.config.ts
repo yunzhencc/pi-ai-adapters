@@ -7,11 +7,17 @@ import { defineConfig, loadEnv } from 'vite'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
-  const repoEnv = loadEnv(mode, fileURLToPath(new URL('../', import.meta.url)), 'QINIU_API_KEY')
-  env.QINIU_API_KEY ||= repoEnv.QINIU_API_KEY
-  for (const name of ['QINIU_API_KEY', 'CHAT_MODEL', 'CHAT_DB_PATH']) {
-    if (process.env[name] === undefined && env[name])
-      process.env[name] = env[name]
+  const credentialNames = [
+    'QINIU_API_KEY',
+    'MODELINK_API_KEY',
+    'ARK_API_KEY',
+    'VOLCENGINE_API_KEY',
+  ]
+  const repoEnv = loadEnv(mode, fileURLToPath(new URL('../', import.meta.url)), credentialNames)
+  for (const name of [...credentialNames, 'CHAT_MODEL', 'CHAT_DB_PATH']) {
+    const value = env[name] || repoEnv[name]
+    if (process.env[name] === undefined && value)
+      process.env[name] = value
   }
   return {
     resolve: {

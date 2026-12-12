@@ -21,14 +21,16 @@ let database: Promise<IDBDatabase> | undefined
 
 function openDraftDatabase(): Promise<IDBDatabase> {
   database ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('pi-ai-adapters-studio', 2)
-    request.onupgradeneeded = () => {
+    const request = indexedDB.open('pi-ai-adapters-studio', 3)
+    request.onupgradeneeded = (event) => {
       const db = request.result
       const store = db.objectStoreNames.contains(storeName)
         ? request.transaction!.objectStore(storeName)
         : db.createObjectStore(storeName, { keyPath: 'key' })
       if (!store.indexNames.contains('updatedAt'))
         store.createIndex('updatedAt', 'updatedAt')
+      if (event.oldVersion > 0 && event.oldVersion < 3)
+        migrateDraftModels(store)
     }
     request.onsuccess = () => {
       const db = request.result
@@ -44,6 +46,20 @@ function openDraftDatabase(): Promise<IDBDatabase> {
     throw error
   })
   return database
+}
+
+function migrateDraftModels(store: IDBObjectStore): void {
+  const oldPrefix = 'modelink-volcengine:'
+  const request = store.openCursor()
+  request.onsuccess = () => {
+    const cursor = request.result
+    if (!cursor)
+      return
+    const draft = cursor.value as StoredDraft
+    if (typeof draft.model === 'string' && draft.model.startsWith(oldPrefix))
+      cursor.update({ ...draft, model: `qiniu-volcengine:${draft.model.slice(oldPrefix.length)}` })
+    cursor.continue()
+  }
 }
 
 export function draftDocument(node: JSONContent): JSONContent {

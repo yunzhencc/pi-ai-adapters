@@ -82,7 +82,35 @@ function db(): DatabaseSync {
   database.exec('CREATE TABLE IF NOT EXISTS media_object_locations (key TEXT PRIMARY KEY, provider TEXT NOT NULL)')
   if (!database.prepare("SELECT 1 FROM pragma_table_info('media_object_locations') WHERE name = 'public_url'").get())
     database.exec('ALTER TABLE media_object_locations ADD COLUMN public_url TEXT')
+  try {
+    migrateGenerationProviders(database)
+  }
+  catch (error) {
+    database.close()
+    database = undefined
+    throw error
+  }
   return database
+}
+
+function migrateGenerationProviders(database: DatabaseSync): void {
+  if (Number(database.prepare('PRAGMA user_version').get()?.user_version) >= 1)
+    return
+
+  database.exec('BEGIN IMMEDIATE')
+  try {
+    database.exec(`
+      UPDATE generation_records
+      SET details = json_set(details, '$.input.provider', 'qiniu-volcengine')
+      WHERE CASE WHEN json_valid(details) THEN json_extract(details, '$.input.provider') END = 'modelink-volcengine';
+      PRAGMA user_version = 1;
+      COMMIT;
+    `)
+  }
+  catch (error) {
+    database.exec('ROLLBACK')
+    throw error
+  }
 }
 
 export function mediaObjectProvider(key: string): string | undefined {

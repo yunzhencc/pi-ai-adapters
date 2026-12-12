@@ -3,6 +3,7 @@ import type { ConversationRun } from './conversation-run'
 import type { CreationMode } from './creation-mode'
 import type { ArtifactPreview } from './generation-presentation'
 import type { ChatMessage, ChatThread, GenerationDetails } from '@/shared/api'
+import type { ModelSummary } from '@/shared/api/catalogs'
 import type { ImageCapabilities, ImageSettings, VideoMode, VideoModelId, VideoSettings } from '@/shared/model'
 
 export interface ComposerState {
@@ -15,8 +16,8 @@ export interface ComposerState {
   inert: boolean
   error?: string
   referenceCount: number
-  modelCatalog: { provider: string, models: readonly { id: string, name: string }[] } | null
-  model?: { id: string, name: string }
+  modelCatalog: { provider?: string, models: readonly ModelSummary[] } | null
+  model?: ModelSummary
   image?: { capabilities: ImageCapabilities, settings: ImageSettings, onChange: (settings: ImageSettings) => void }
   video: {
     model: VideoModelId

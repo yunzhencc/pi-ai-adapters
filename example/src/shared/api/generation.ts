@@ -3,6 +3,7 @@ import type { ImageSettings, VideoMode, VideoSettings } from '../model'
 export type GenerationInput = {
   prompt: string
   model: string
+  provider?: string
   references?: string[]
   referencePositions?: ReferencePosition[]
 } & ({

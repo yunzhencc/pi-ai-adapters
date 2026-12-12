@@ -8,9 +8,12 @@ import { join } from 'node:path'
 import { it, vi } from 'vitest'
 import { readGenerations, readHistory } from '../src/server/history'
 import { generateMedia, serveMedia } from '../src/server/media'
+import { modelProviderConfigRequest } from '../src/server/model-provider-config'
+import { modelSettingsRequest } from '../src/server/model-settings'
 import { imageCapabilities, normalizeImageSettings } from '../src/shared/model'
 
-const { generateImages, generateSeedream } = vi.hoisted(() => ({
+const { createSeedreamClient, generateImages, generateSeedream } = vi.hoisted(() => ({
+  createSeedreamClient: vi.fn(),
   generateImages: vi.fn(),
   generateSeedream: vi.fn(),
 }))
@@ -21,7 +24,7 @@ vi.mock(import('pi-ai-adapters/qiniu'), async importOriginal => ({
 
 vi.mock(import('pi-ai-adapters/volcengine'), async importOriginal => ({
   ...await importOriginal(),
-  createVolcengineImageClient: () => ({ generateImages: generateSeedream }),
+  createVolcengineImageClient: createSeedreamClient.mockReturnValue({ generateImages: generateSeedream }),
 }))
 
 it('keeps supported settings and falls back on incompatible model switches', () => {
@@ -51,6 +54,69 @@ it('lists the eight Seedream 5.5 presets and allows replaying previously saved r
   const replay = imageCapabilities(model, { acceptLegacyRatios: true })
   for (const aspectRatio of ['auto', '4:5', '5:4'])
     assert.equal(normalizeImageSettings(replay, { aspectRatio }).aspectRatio, aspectRatio)
+})
+
+it('routes an explicitly selected Ark model using saved credentials and stops new requests when disabled', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'chat-ark-images-'))
+  vi.stubEnv('CHAT_DB_PATH', join(directory, 'chat.sqlite'))
+  vi.stubEnv('ARK_API_KEY', '')
+  vi.stubEnv('VOLCENGINE_API_KEY', '')
+  vi.resetModules()
+  const { generateMedia, getMediaModels, getModelSettingsCatalog } = await import('../src/server/media')
+  const request = (body: object) => new Request('http://localhost/api/images?sessionId=ark', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+  try {
+    assert(!getMediaModels().image.models.some(item => item.provider === 'volcengine'))
+    const catalog = getModelSettingsCatalog()
+    const ark = catalog.image.find(item => item.provider === 'volcengine')
+    assert(ark)
+    const config = await modelProviderConfigRequest(new Request('http://localhost/api/model-provider-config', {
+      method: 'PUT',
+      body: JSON.stringify({
+        provider: 'volcengine',
+        baseUrl: 'https://ark.example.test/api/v3/',
+        apiKey: 'saved-test-key',
+        displayName: '',
+      }),
+    }))
+    assert.equal(config.status, 200)
+    assert(getMediaModels().image.models.some(item => item.provider === 'volcengine'))
+    assert.equal((await generateMedia(request({ prompt: 'river', model: ark.modelId }))).status, 400)
+    generateSeedream.mockResolvedValueOnce({
+      stopReason: 'stop',
+      output: [
+        { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aVyQAAAAASUVORK5CYII=' },
+      ],
+    })
+    const input = { prompt: 'river', model: ark.modelId, provider: ark.provider }
+    const result = await generateMedia(request(input))
+    assert.equal(result.status, 200)
+    assert.deepEqual(createSeedreamClient.mock.lastCall?.[0], {
+      target: 'ark',
+      apiKey: 'saved-test-key',
+      endpoint: 'https://ark.example.test/api/v3/images/generations',
+    })
+    assert.equal((await result.json()).generation.input.provider, 'volcengine')
+
+    const save = await modelSettingsRequest(new Request('http://localhost/api/model-settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        kind: 'image',
+        models: catalog.image.map(item => ({ ...item, enabled: item !== ark })),
+      }),
+    }), catalog)
+    assert.equal(save.status, 200)
+    assert(!getMediaModels().image.models.some(item => item.provider === ark.provider && item.id === ark.modelId))
+    assert.equal((await generateMedia(request(input))).status, 400)
+  }
+  finally {
+    createSeedreamClient.mockClear()
+    generateSeedream.mockClear()
+    vi.unstubAllEnvs()
+    rmSync(directory, { recursive: true, force: true })
+  }
 })
 
 it('validates image settings, forwards dimensions and saves the successful images', async () => {

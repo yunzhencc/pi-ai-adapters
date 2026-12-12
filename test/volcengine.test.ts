@@ -180,19 +180,19 @@ it.each([
   ],
   [
     'modelink',
-    'modelink-volcengine',
+    'qiniu-volcengine',
     'bytedance/doubao-seedream-5.5',
     2 * 0.007246 + 0.018841,
   ],
   [
     'modelink',
-    'modelink-volcengine',
+    'qiniu-volcengine',
     'bytedance/doubao-seedream-5.0-pro',
     undefined,
   ],
   [
     'modelink',
-    'modelink-volcengine',
+    'qiniu-volcengine',
     'bytedance/doubao-seedream-5.0-flash',
     undefined,
   ],

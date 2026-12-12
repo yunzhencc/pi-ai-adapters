@@ -5,11 +5,14 @@ import { createServerFn } from '@tanstack/react-start'
 import { StudioLoading, StudioPage } from '@/pages/studio'
 
 const getCreationModels = createServerFn({ method: 'GET' }).handler(async () => {
-  const [{ agentModels }, { mediaModels }] = await Promise.all([
+  const [{ agentModels }, { getMediaModels }] = await Promise.all([
     import('../server/agent'),
     import('../server/media'),
   ])
-  return { agent: agentModels, ...mediaModels } satisfies StudioCatalogs
+  return {
+    agent: agentModels,
+    ...getMediaModels(),
+  } satisfies StudioCatalogs
 })
 
 export const Route = createFileRoute('/')({
