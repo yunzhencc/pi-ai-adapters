@@ -1,5 +1,5 @@
 import type { FormEvent, JSX } from 'react'
-import { ActionIcon, Button, Drawer, Group, Modal, PasswordInput, Select, Stack, TextInput, Tooltip } from '@mantine/core'
+import { ActionIcon, Button, Drawer, Group, Modal, PasswordInput, Select, Skeleton, Stack, TextInput, Tooltip } from '@mantine/core'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import alibabaCloudLogo from './alibabacloud-color.svg'
@@ -102,19 +102,20 @@ function CardActions({ item, busy, onEdit, onDelete, onAction }: {
   return (
     <Group className="absolute top-2 right-2" gap={3} wrap="nowrap">
       <Tooltip label="编辑">
-        <ActionIcon variant="subtle" color="gray" size={25} disabled={busy} aria-label={`编辑 ${item.name}`} onClick={onEdit}>
+        <ActionIcon className={actionClass} variant="subtle" color="gray" size={25} disabled={busy} aria-label={`编辑 ${item.name}`} onClick={onEdit}>
           <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="m14 6 4 4M5 19l4-.7L20 7l-4-4L5.7 14.8Z" /></svg>
         </ActionIcon>
+  const actionClass = 'rounded-md! enabled:hover:bg-white/10!'
       </Tooltip>
       <Tooltip label="测试连接">
-        <ActionIcon variant="subtle" color="gray" size={25} disabled={busy} aria-label={`测试连接 ${item.name}`} onClick={() => onAction('test')}>
+        <ActionIcon className={actionClass} variant="subtle" color="gray" size={25} disabled={busy} aria-label={`测试连接 ${item.name}`} onClick={() => onAction('test')}>
           <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
             <path d="M9 7h6v5a3 3 0 0 1-6 0V7Zm1-4v4m4-4v4m-2 8v6" />
           </svg>
         </ActionIcon>
       </Tooltip>
       <Tooltip label={item.isDefault ? '已设为默认' : '设为默认'}>
-        <ActionIcon variant="subtle" color="gray" size={25} disabled={busy || item.status !== 'passed' || item.isDefault} aria-label={`${item.isDefault ? '已设为默认' : '设为默认'} ${item.name}`} onClick={() => onAction('default')}>
+        <ActionIcon className={actionClass} variant="subtle" color="gray" size={25} disabled={busy || item.status !== 'passed' || item.isDefault} aria-label={`${item.isDefault ? '已设为默认' : '设为默认'} ${item.name}`} onClick={() => onAction('default')}>
           <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
             <circle cx="12" cy="12" r="9" fill={item.isDefault ? 'currentColor' : 'none'} />
             <path d="m8 12 2.5 2.5L16 9" stroke={item.isDefault ? 'var(--mantine-color-dark-7)' : 'currentColor'} />
@@ -122,7 +123,7 @@ function CardActions({ item, busy, onEdit, onDelete, onAction }: {
         </ActionIcon>
       </Tooltip>
       <Tooltip label="删除">
-        <ActionIcon variant="subtle" color="red" size={25} disabled={busy} aria-label={`删除 ${item.name}`} onClick={onDelete}>
+        <ActionIcon className={actionClass} variant="subtle" color="gray" size={25} disabled={busy} aria-label={`删除 ${item.name}`} onClick={onDelete}>
           <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
             <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5" />
           </svg>
@@ -150,6 +151,7 @@ export function StorageConsole(): JSX.Element {
   useEffect(() => {
     let active = true
     void requestStorage<{ items: StorageItem[] }>('GET').then((result) => {
+  const loading = !ready && !error
       if (active) {
         setItems(result.items)
         setReady(true)
@@ -274,69 +276,82 @@ export function StorageConsole(): JSX.Element {
             )}
           </div>
         )}
-        {!ready && !error && <p role="status" className="text-sm text-[#a0a0a6]">正在读取配置…</p>}
-        {ready && (
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
-            <button
-              type="button"
-              aria-haspopup="dialog"
-              title={available.length ? undefined : '所有厂商均已接入'}
-              disabled={busy || !available.length}
-              onClick={() => {
-                setProviderChoice(null)
-                setChoosing(true)
-              }}
-              className="grid aspect-video w-full cursor-pointer place-content-center justify-items-center gap-1 rounded-xl border border-dashed border-white/20 bg-[#232323] text-sm text-[#e9e9eb] hover:bg-[#2d2d2d] disabled:cursor-default disabled:opacity-50"
-            >
-              <span className="text-[26px] leading-none text-[#a7a7aa]" aria-hidden="true">+</span>
-              创建配置
-            </button>
-            {items.map(item => (
-              <article key={item.provider} className="relative min-w-0">
-                <button
-                  type="button"
-                  className="grid aspect-video w-full cursor-pointer place-content-center justify-items-center gap-1 rounded-xl border border-white/6 bg-[#232323] px-2 text-center text-[#f1f1f2] hover:bg-[#2d2d2d] disabled:cursor-default"
-                  aria-label={`打开 ${item.name} 配置`}
-                  disabled={busy}
-                  onClick={() => open(item.provider, item)}
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+          {!loading && <button
+            type="button"
+            aria-haspopup="dialog"
+            title={available.length ? undefined : '所有厂商均已接入'}
+            disabled={busy || !available.length}
+            onClick={() => {
+              setProviderChoice(null)
+              setChoosing(true)
+            }}
+            className="grid aspect-video w-full cursor-pointer place-content-center justify-items-center gap-1 rounded-xl border border-dashed border-white/20 bg-[#232323] text-sm text-[#e9e9eb] hover:bg-[#2d2d2d] disabled:cursor-default disabled:opacity-50"
+          >
+            <span className="text-[26px] leading-none text-[#a7a7aa]" aria-hidden="true">+</span>
+            创建配置
+          </button>}
+          {loading && (
+            <>
+              <span role="status" className="sr-only">正在读取配置…</span>
+              {['grid', 'grid', 'hidden md:grid', 'hidden xl:grid', 'hidden 2xl:grid'].map((display, index) => (
+                <div key={index} aria-hidden="true" className={`${display} aspect-video min-w-0 place-content-center justify-items-center gap-1.5 rounded-xl border border-white/6 bg-[#232323] px-2`}>
+                  <div className="flex items-center gap-2">
+                    <Skeleton width={24} height={24} radius="sm" />
+                    <Skeleton width={44} height={14} />
+                  </div>
+                  <Skeleton width={112} height={10} />
+                  <Skeleton width={40} height={9} />
+                </div>
+              ))}
+            </>
+          )}
+          {items.map(item => (
+            <article key={item.provider} className="relative min-w-0">
+              <button
+                type="button"
+                className="grid aspect-video w-full cursor-pointer place-content-center justify-items-center gap-1 rounded-xl border border-white/6 bg-[#232323] px-2 text-center text-[#f1f1f2] hover:bg-[#2d2d2d] disabled:cursor-default"
+                aria-label={`打开 ${item.name} 配置`}
+                disabled={busy}
+                onClick={() => open(item.provider, item)}
+              >
+                <span className="flex w-fit min-w-0 max-w-full items-center gap-2">
+                  <StorageMark provider={item.provider} compact />
+                  <strong className="min-w-0 truncate text-sm">{item.name}</strong>
+                </span>
+                <span className="max-w-full truncate text-xs text-[#a5a5aa]" title={item.bucket}>{item.bucket}</span>
+                <span
+                  title={item.testMessage}
+                  className={`max-w-full truncate text-[11px] ${item.status === 'failed'
+                    ? 'text-[#ffaaa7]'
+                    : 'text-[#a5a5aa]'}`}
                 >
-                  <span className="flex w-fit min-w-0 max-w-full items-center gap-2">
-                    <StorageMark provider={item.provider} compact />
-                    <strong className="min-w-0 truncate text-sm">{item.name}</strong>
-                  </span>
-                  <span className="max-w-full truncate text-xs text-[#a5a5aa]" title={item.bucket}>{item.bucket}</span>
-                  <span
-                    title={item.testMessage}
-                    className={`max-w-full truncate text-[11px] ${item.status === 'failed'
-                      ? 'text-[#ffaaa7]'
-                      : 'text-[#a5a5aa]'}`}
-                  >
-                    {testing === item.provider
-                      ? '测试中…'
-                      : statusLabels[item.status]}
-                    {item.isDefault && ' · 默认'}
-                  </span>
-                </button>
-                <CardActions
-                  item={item}
-                  busy={busy}
-                  onEdit={() => open(item.provider, item)}
-                  onDelete={() => {
-                    setFormError('')
-                    setRemoval(item)
-                  }}
-                  onAction={action => void runAction(item.provider, action)}
-                />
-              </article>
-            ))}
-          </div>
-        )}
+                  {testing === item.provider
+                    ? '测试中…'
+                    : statusLabels[item.status]}
+                  {item.isDefault && ' · 默认'}
+                </span>
+              </button>
+              <CardActions
+                item={item}
+                busy={busy}
+                onEdit={() => open(item.provider, item)}
+                onDelete={() => {
+                  setFormError('')
+                  setRemoval(item)
+                }}
+                onAction={action => void runAction(item.provider, action)}
+              />
+            </article>
+          ))}
+        </div>
       </main>
       <Modal opened={choosing} title="创建配置" centered onClose={() => setChoosing(false)}>
         <Stack gap="md">
           <Select
             aria-label="云厂商"
-            placeholder="请选择云厂商"
+            placeholder={loading ? '正在读取配置…' : '请选择云厂商'}
+            disabled={!ready}
             data={available.map(value => ({ value, label: vendors[value].title }))}
             value={providerChoice}
             onChange={setProviderChoice}
@@ -352,7 +367,7 @@ export function StorageConsole(): JSX.Element {
             <Button variant="default" onClick={() => setChoosing(false)}>取消</Button>
             <Button
               color="gray"
-              disabled={!providerChoice}
+              disabled={!ready || !providerChoice}
               onClick={() => {
                 const provider = available.find(value => value === providerChoice)
                 if (!provider)
