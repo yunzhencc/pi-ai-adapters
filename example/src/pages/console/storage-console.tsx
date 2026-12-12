@@ -1,5 +1,6 @@
-import type { FormEvent, JSX } from 'react'
+import type { JSX } from 'react'
 import { ActionIcon, Button, Drawer, Group, Modal, PasswordInput, Select, Skeleton, Stack, TextInput, Tooltip } from '@mantine/core'
+import { useForm } from '@mantine/form'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import alibabaCloudLogo from './alibabacloud-color.svg'
@@ -52,6 +53,11 @@ interface StorageFields {
   endpoint: string
 }
 
+type StorageFormValues = Omit<StorageFields, 'provider'> & {
+  accessKeyId: string
+  secretAccessKey: string
+}
+
 interface StorageItem extends StorageFields {
   hasCredentials: boolean
   status: 'untested' | 'passed' | 'failed'
@@ -99,13 +105,13 @@ function CardActions({ item, busy, onEdit, onDelete, onAction }: {
   onDelete: () => void
   onAction: (action: 'test' | 'default') => void
 }): JSX.Element {
+  const actionClass = 'rounded-md! enabled:hover:bg-white/10!'
   return (
     <Group className="absolute top-2 right-2" gap={3} wrap="nowrap">
       <Tooltip label="编辑">
         <ActionIcon className={actionClass} variant="subtle" color="gray" size={25} disabled={busy} aria-label={`编辑 ${item.name}`} onClick={onEdit}>
           <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="m14 6 4 4M5 19l4-.7L20 7l-4-4L5.7 14.8Z" /></svg>
         </ActionIcon>
-  const actionClass = 'rounded-md! enabled:hover:bg-white/10!'
       </Tooltip>
       <Tooltip label="测试连接">
         <ActionIcon className={actionClass} variant="subtle" color="gray" size={25} disabled={busy} aria-label={`测试连接 ${item.name}`} onClick={() => onAction('test')}>
@@ -145,13 +151,32 @@ export function StorageConsole(): JSX.Element {
   const [testing, setTesting] = useState<Provider>()
   const [error, setError] = useState('')
   const [formError, setFormError] = useState('')
+  const loading = !ready && !error
   const available = providers.filter(provider => !items.some(item => item.provider === provider))
   const editing = items.find(item => item.provider === draft?.provider)
+  const form = useForm<StorageFormValues>({
+    mode: 'uncontrolled',
+    initialValues: { name: '', bucket: '', region: '', endpoint: '', accessKeyId: '', secretAccessKey: '' },
+    validate: {
+      name: value => value.trim() ? null : '请输入配置名称',
+      bucket: value => value.trim() ? null : '请输入存储桶名称',
+      region: value => /^[a-z0-9-]{1,48}$/.test(value.trim()) ? null : '请输入有效的地域，例如 cn-beijing',
+      endpoint: (value) => {
+        const url = URL.parse(value.trim())
+        return url?.protocol === 'https:' ? null : '请输入有效的 HTTPS 服务地址'
+      },
+      accessKeyId: (value, values) => !value.trim() && (!editing?.hasCredentials || values.secretAccessKey.trim())
+        ? '请输入访问密钥 ID'
+        : null,
+      secretAccessKey: (value, values) => !value.trim() && (!editing?.hasCredentials || values.accessKeyId.trim())
+        ? '请输入访问密钥'
+        : null,
+    },
+  })
 
   useEffect(() => {
     let active = true
     void requestStorage<{ items: StorageItem[] }>('GET').then((result) => {
-  const loading = !ready && !error
       if (active) {
         setItems(result.items)
         setReady(true)
@@ -168,29 +193,42 @@ export function StorageConsole(): JSX.Element {
   function open(provider: Provider, item?: StorageItem): void {
     const vendor = vendors[provider]
     setFormError('')
-    setDraft(item ?? {
+    const next = item ?? {
       provider,
       name: vendor.title,
       bucket: '',
       region: vendor.region,
       endpoint: vendor.endpoint,
+    }
+    form.setInitialValues({
+      name: next.name,
+      bucket: next.bucket,
+      region: next.region,
+      endpoint: next.endpoint,
+      accessKeyId: '',
+      secretAccessKey: '',
     })
+    form.reset()
+    setDraft(next)
   }
 
-  async function save(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault()
+  function closeForm(): void {
+    form.reset()
+    setDraft(undefined)
+  }
+
+  async function save(values: StorageFormValues): Promise<void> {
     if (!draft || busy)
       return
     setBusy(true)
     setFormError('')
-    const data = Object.fromEntries(new FormData(event.currentTarget))
     try {
-      const { item } = await requestStorage<{ item: StorageItem }>('PUT', { provider: draft.provider, ...data })
+      const { item } = await requestStorage<{ item: StorageItem }>('PUT', { provider: draft.provider, ...values })
       setItems(current => [
         ...current.filter(existing => existing.provider !== item.provider),
         item,
       ])
-      setDraft(undefined)
+      closeForm()
     }
     catch (cause) {
       setFormError((cause as Error).message)
@@ -390,30 +428,32 @@ export function StorageConsole(): JSX.Element {
           : '配置对象存储'}
         onClose={() => {
           if (!busy)
-            setDraft(undefined)
+            closeForm()
         }}
         classNames={{ content: 'bg-[#1d1d1f]!', header: 'bg-[#1d1d1f]!' }}
       >
         {draft && (
-          <form key={draft.provider} onSubmit={event => void save(event)}>
-            <Stack gap="md">
-              <TextInput name="name" label="配置名称" defaultValue={draft.name} required />
-              <TextInput name="bucket" label="Bucket" defaultValue={draft.bucket} placeholder={vendors[draft.provider].bucket} required />
-              <TextInput name="region" label="Region" defaultValue={draft.region} required />
-              <TextInput name="endpoint" label="S3 Endpoint" type="url" defaultValue={draft.endpoint} required />
+          <form noValidate onSubmit={form.onSubmit(save)}>
+            <Stack gap="md" className="[&_label]:mb-1">
+              <TextInput name="name" key={form.key('name')} {...form.getInputProps('name')} label="配置名称" withAsterisk />
+              <TextInput name="bucket" key={form.key('bucket')} {...form.getInputProps('bucket')} label="存储桶名称" placeholder={vendors[draft.provider].bucket} withAsterisk />
+              <TextInput name="region" key={form.key('region')} {...form.getInputProps('region')} label="地域" withAsterisk />
+              <TextInput name="endpoint" key={form.key('endpoint')} {...form.getInputProps('endpoint')} label="S3 服务地址" type="url" withAsterisk />
               <TextInput
                 name="accessKeyId"
+                key={form.key('accessKeyId')}
+                {...form.getInputProps('accessKeyId')}
                 label={draft.provider === 'cos'
-                  ? 'Secret ID'
-                  : 'Access Key ID'}
+                  ? '访问密钥 ID（Secret ID）'
+                  : '访问密钥 ID'}
                 placeholder={editing?.hasCredentials ? '已配置，留空保留' : undefined}
                 autoComplete="off"
-                required={!editing?.hasCredentials}
+                withAsterisk={!editing?.hasCredentials}
               />
-              <PasswordInput name="secretAccessKey" label="Secret Key" placeholder={editing?.hasCredentials ? '已配置，留空保留' : undefined} autoComplete="new-password" required={!editing?.hasCredentials} />
+              <PasswordInput name="secretAccessKey" key={form.key('secretAccessKey')} {...form.getInputProps('secretAccessKey')} label="访问密钥" placeholder={editing?.hasCredentials ? '已配置，留空保留' : undefined} autoComplete="new-password" withAsterisk={!editing?.hasCredentials} />
               {formError && <p role="alert" className="m-0 text-sm text-[#ffaaa7]">{formError}</p>}
               <Group justify="flex-end" mt="md">
-                <Button type="button" variant="default" disabled={busy} onClick={() => setDraft(undefined)}>取消</Button>
+                <Button type="button" variant="default" disabled={busy} onClick={closeForm}>取消</Button>
                 <Button type="submit" color="gray" loading={busy}>保存配置</Button>
               </Group>
             </Stack>
