@@ -263,6 +263,9 @@ importers:
       '@mantine/hooks':
         specifier: ^9.9.1
         version: 9.9.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mantine/notifications':
+        specifier: ^9.9.1
+        version: 9.9.1(@mantine/core@9.9.1(@mantine/hooks@9.9.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@mantine/hooks@9.9.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tanstack/react-router':
         specifier: ^1.171.0
         version: 1.171.0(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1502,6 +1505,19 @@ packages:
     peerDependencies:
       react: ^19.2.0
       react-dom: ^19.2.0
+
+  '@mantine/notifications@9.9.1':
+    resolution: {integrity: sha512-nEzq7fzAeqhiwQ38bfZe2jt83FKeUoshbhX/3e3ic5lzrmunmkDyGB64lPe1I5Gll2Qy7Vw1bSsz9ncPeMzCCQ==}
+    peerDependencies:
+      '@mantine/core': 9.9.1
+      '@mantine/hooks': 9.9.1
+      react: ^19.2.0
+      react-dom: ^19.2.0
+
+  '@mantine/store@9.9.1':
+    resolution: {integrity: sha512-noGmLp+t7TGoYGsOBYgdmpf319OnQSZoAmTVGIn2cFZICQwlmBujO7J3xsuKa6k+9nsI0tiFQwF/YecqF4ISow==}
+    peerDependencies:
+      react: ^19.2.0
 
   '@mermaid-js/parser@1.2.1':
     resolution: {integrity: sha512-n12NohV3mrUyUL2o93IgG/ifeW9FTyeJn3zDxkhwa8MJ9Fxg3HQMlA3RiGmD/3UnJvheztkjjQAjA2T4LmUcpw==}
@@ -4005,6 +4021,9 @@ packages:
     resolution: {integrity: sha512-svtcdpS8CgJyqAjEQIXdb3OjhFVVYjzGAPO8WGCmRbrml64SPw/jJD4GoE98aR7r25A0XcgrK3F02yw9R/vhQw==}
     engines: {node: '>=0.3.1'}
 
+  dom-helpers@5.2.1:
+    resolution: {integrity: sha512-nRCa7CK3VTrM2NmGkIy4cbK7IZlgBE/PYMn55rrXefr5xXDP0LdtfPnblFDoVdcAfslJ7or6iqAUnx0CCGIWQA==}
+
   dompurify@3.5.1:
     resolution: {integrity: sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==}
 
@@ -6074,6 +6093,12 @@ packages:
     peerDependenciesMeta:
       '@types/react':
         optional: true
+
+  react-transition-group@4.4.5:
+    resolution: {integrity: sha512-pZcd1MCJoiKiBR2NRxeCRg13uCXbydPnmB4EOeRrY7480qNWO8IIgQG6zlDkm6uRMsURXPuKq0GWtiM59a5Q6g==}
+    peerDependencies:
+      react: '>=16.6.0'
+      react-dom: '>=16.6.0'
 
   react-virtuoso@4.18.25:
     resolution: {integrity: sha512-fmPNFpZsAhfH5TsUMV5Ay6pnJU896Insu27lTRILNmtgx7fKuolUzIBwoSTxYlDB2eqZEFJFcmXF8MO/UMWOBg==}
@@ -8737,6 +8762,19 @@ snapshots:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
+  '@mantine/notifications@9.9.1(@mantine/core@9.9.1(@mantine/hooks@9.9.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@mantine/hooks@9.9.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@mantine/core': 9.9.1(@mantine/hooks@9.9.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mantine/hooks': 9.9.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mantine/store': 9.9.1(react@19.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+      react-transition-group: 4.4.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+
+  '@mantine/store@9.9.1(react@19.3.1)':
+    dependencies:
+      react: 19.3.1
+
   '@mermaid-js/parser@1.2.1':
     dependencies:
       '@chevrotain/types': 11.1.2
@@ -11130,6 +11168,11 @@ snapshots:
   diff@5.2.2: {}
 
   diff@9.0.0: {}
+
+  dom-helpers@5.2.1:
+    dependencies:
+      '@babel/runtime': 7.29.17
+      csstype: 3.2.4
 
   dompurify@3.5.1:
     optionalDependencies:
@@ -13604,6 +13647,15 @@ snapshots:
       tslib: 2.9.1
     optionalDependencies:
       '@types/react': 19.3.3
+
+  react-transition-group@4.4.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+    dependencies:
+      '@babel/runtime': 7.29.17
+      dom-helpers: 5.2.1
+      loose-envify: 1.4.0
+      prop-types: 15.8.1
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
 
   react-virtuoso@4.18.25(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:

@@ -24,6 +24,7 @@
     "@mantine/core": "^9.9.1",
     "@mantine/form": "^9.9.1",
     "@mantine/hooks": "^9.9.1",
+    "@mantine/notifications": "^9.9.1",
     "@tanstack/react-router": "^1.171.0",
     "@tanstack/react-start": "^1.170.1",
     "@tiptap/extension-placeholder": "^3.35.2",

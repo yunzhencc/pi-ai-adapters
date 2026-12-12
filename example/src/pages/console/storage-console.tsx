@@ -1,8 +1,8 @@
 import type { JSX } from 'react'
 import { ActionIcon, Button, Drawer, Group, Modal, PasswordInput, Select, Skeleton, Stack, TextInput, Tooltip } from '@mantine/core'
 import { useForm } from '@mantine/form'
-import { Link } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
+import { ConsoleLayout } from './console-layout'
 import alibabaCloudLogo from './alibabacloud-color.svg'
 import qiniuLogo from './qiniu-color.svg'
 import tencentCloudLogo from './tencentcloud-color.svg'
@@ -281,20 +281,7 @@ export function StorageConsole(): JSX.Element {
   }
 
   return (
-    <div className="min-h-dvh bg-[#161616] text-[#f1f1f2] sm:grid sm:grid-cols-[208px_minmax(0,1fr)]">
-      <aside className="border-white/8 bg-[#121212] px-4 py-5 sm:min-h-dvh sm:border-e" aria-label="控制台侧栏">
-        <Link to="/" className="inline-flex items-center gap-2 text-sm text-[#aaaab0] no-underline hover:text-white">← 返回创作台</Link>
-        <h2 className="mt-8 mb-4 px-2 text-base font-semibold">控制台</h2>
-        <nav aria-label="控制台导航">
-          <Link to="/console" aria-current="page" className="flex items-center gap-2 rounded-lg bg-[#28282b] px-3 py-2 text-sm text-white no-underline">
-            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
-              <ellipse cx="12" cy="5" rx="8" ry="3" />
-              <path d="M4 5v14C4 23 20 23 20 19V5M4 12c0 4 16 4 16 0" />
-            </svg>
-            对象存储
-          </Link>
-        </nav>
-      </aside>
+    <ConsoleLayout section="storage">
       <main className="px-5 py-7 sm:px-8 sm:py-9">
         <h1 className="m-0 mb-6 text-[23px] font-semibold">对象存储</h1>
         {error && (
@@ -480,6 +467,6 @@ export function StorageConsole(): JSX.Element {
           <Button color="red" loading={busy} onClick={() => void remove()}>删除</Button>
         </Group>
       </Modal>
-    </div>
+    </ConsoleLayout>
   )
 }

@@ -13,9 +13,11 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as ConsoleRouteImport } from './routes/console'
 import { Route as ApiHistoryRouteImport } from './routes/api.history'
 import { Route as ApiImagesRouteImport } from './routes/api.images'
+import { Route as ApiModelProviderConfigRouteImport } from './routes/api.model-provider-config'
 import { Route as ApiStorageConfigsRouteImport } from './routes/api.storage-configs'
 import { Route as ApiUploadsRouteImport } from './routes/api.uploads'
 import { Route as ApiVideosRouteImport } from './routes/api.videos'
+import { Route as ConsoleProvidersRouteImport } from './routes/console_.providers'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -37,6 +39,11 @@ const ApiImagesRoute = ApiImagesRouteImport.update({
   path: '/api/images',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiModelProviderConfigRoute = ApiModelProviderConfigRouteImport.update({
+  id: '/api/model-provider-config',
+  path: '/api/model-provider-config',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiStorageConfigsRoute = ApiStorageConfigsRouteImport.update({
   id: '/api/storage-configs',
   path: '/api/storage-configs',
@@ -52,24 +59,33 @@ const ApiVideosRoute = ApiVideosRouteImport.update({
   path: '/api/videos',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ConsoleProvidersRoute = ConsoleProvidersRouteImport.update({
+  id: '/console_/providers',
+  path: '/console/providers',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/console': typeof ConsoleRoute
   '/api/history': typeof ApiHistoryRoute
   '/api/images': typeof ApiImagesRoute
+  '/api/model-provider-config': typeof ApiModelProviderConfigRoute
   '/api/storage-configs': typeof ApiStorageConfigsRoute
   '/api/uploads': typeof ApiUploadsRoute
   '/api/videos': typeof ApiVideosRoute
+  '/console/providers': typeof ConsoleProvidersRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/console': typeof ConsoleRoute
   '/api/history': typeof ApiHistoryRoute
   '/api/images': typeof ApiImagesRoute
+  '/api/model-provider-config': typeof ApiModelProviderConfigRoute
   '/api/storage-configs': typeof ApiStorageConfigsRoute
   '/api/uploads': typeof ApiUploadsRoute
   '/api/videos': typeof ApiVideosRoute
+  '/console/providers': typeof ConsoleProvidersRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -77,9 +93,11 @@ export interface FileRoutesById {
   '/console': typeof ConsoleRoute
   '/api/history': typeof ApiHistoryRoute
   '/api/images': typeof ApiImagesRoute
+  '/api/model-provider-config': typeof ApiModelProviderConfigRoute
   '/api/storage-configs': typeof ApiStorageConfigsRoute
   '/api/uploads': typeof ApiUploadsRoute
   '/api/videos': typeof ApiVideosRoute
+  '/console_/providers': typeof ConsoleProvidersRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -88,27 +106,33 @@ export interface FileRouteTypes {
     | '/console'
     | '/api/history'
     | '/api/images'
+    | '/api/model-provider-config'
     | '/api/storage-configs'
     | '/api/uploads'
     | '/api/videos'
+    | '/console/providers'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/console'
     | '/api/history'
     | '/api/images'
+    | '/api/model-provider-config'
     | '/api/storage-configs'
     | '/api/uploads'
     | '/api/videos'
+    | '/console/providers'
   id:
     | '__root__'
     | '/'
     | '/console'
     | '/api/history'
     | '/api/images'
+    | '/api/model-provider-config'
     | '/api/storage-configs'
     | '/api/uploads'
     | '/api/videos'
+    | '/console_/providers'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -116,9 +140,11 @@ export interface RootRouteChildren {
   ConsoleRoute: typeof ConsoleRoute
   ApiHistoryRoute: typeof ApiHistoryRoute
   ApiImagesRoute: typeof ApiImagesRoute
+  ApiModelProviderConfigRoute: typeof ApiModelProviderConfigRoute
   ApiStorageConfigsRoute: typeof ApiStorageConfigsRoute
   ApiUploadsRoute: typeof ApiUploadsRoute
   ApiVideosRoute: typeof ApiVideosRoute
+  ConsoleProvidersRoute: typeof ConsoleProvidersRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -151,6 +177,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiImagesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/model-provider-config': {
+      id: '/api/model-provider-config'
+      path: '/api/model-provider-config'
+      fullPath: '/api/model-provider-config'
+      preLoaderRoute: typeof ApiModelProviderConfigRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/storage-configs': {
       id: '/api/storage-configs'
       path: '/api/storage-configs'
@@ -172,6 +205,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiVideosRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/console_/providers': {
+      id: '/console_/providers'
+      path: '/console/providers'
+      fullPath: '/console/providers'
+      preLoaderRoute: typeof ConsoleProvidersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -180,9 +220,11 @@ const rootRouteChildren: RootRouteChildren = {
   ConsoleRoute: ConsoleRoute,
   ApiHistoryRoute: ApiHistoryRoute,
   ApiImagesRoute: ApiImagesRoute,
+  ApiModelProviderConfigRoute: ApiModelProviderConfigRoute,
   ApiStorageConfigsRoute: ApiStorageConfigsRoute,
   ApiUploadsRoute: ApiUploadsRoute,
   ApiVideosRoute: ApiVideosRoute,
+  ConsoleProvidersRoute: ConsoleProvidersRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

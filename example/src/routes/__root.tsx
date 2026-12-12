@@ -1,6 +1,8 @@
 import type { JSX, ReactNode } from 'react'
 import { ColorSchemeScript, createTheme, mantineHtmlProps, MantineProvider, Tooltip } from '@mantine/core'
 import mantineStyles from '@mantine/core/styles.css?url'
+import { Notifications } from '@mantine/notifications'
+import notificationStyles from '@mantine/notifications/styles.css?url'
 import { createRootRoute, HeadContent, Scripts } from '@tanstack/react-router'
 import styles from '@/styles.css?url'
 
@@ -29,6 +31,7 @@ export const Route = createRootRoute({
     links: [
       { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
       { rel: 'stylesheet', href: mantineStyles },
+      { rel: 'stylesheet', href: notificationStyles },
       { rel: 'stylesheet', href: styles },
     ],
   }),
@@ -43,7 +46,10 @@ function Document({ children }: { children: ReactNode }): JSX.Element {
         <HeadContent />
       </head>
       <body>
-        <MantineProvider theme={theme} forceColorScheme="dark">{children}</MantineProvider>
+        <MantineProvider theme={theme} forceColorScheme="dark">
+          <Notifications position="top-center" />
+          {children}
+        </MantineProvider>
         <Scripts />
       </body>
     </html>

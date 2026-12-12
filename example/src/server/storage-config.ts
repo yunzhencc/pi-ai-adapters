@@ -1,12 +1,13 @@
 import { Buffer } from 'node:buffer'
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
-import { closeSync, linkSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { PutObjectAclCommand, S3Client } from '@aws-sdk/client-s3'
 import { Files } from 'files-sdk'
 import { s3 } from 'files-sdk/s3'
 import { z } from 'zod'
+import { readOrCreateConfigKey } from './config-key'
 import { chatDatabasePath } from './history'
 
 const providerSchema = z.enum(['tos', 'oss', 'cos', 'kodo'])
@@ -92,41 +93,9 @@ function configKeyPath(): string {
   return join(dirname(chatDatabasePath()), '.storage-config.key')
 }
 
-function configKey(): Buffer {
-  const path = configKeyPath()
-  try {
-    return readFileSync(path)
-  }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
-      throw error
-  }
-  const temporary = `${path}.${randomUUID()}`
-  const handle = openSync(temporary, 'wx', 0o600)
-  try {
-    try {
-      writeFileSync(handle, randomBytes(32))
-    }
-    finally {
-      closeSync(handle)
-    }
-    try {
-      linkSync(temporary, path)
-    }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST')
-        throw error
-    }
-    return readFileSync(path)
-  }
-  finally {
-    unlinkSync(temporary)
-  }
-}
-
 function encryptCredentials(provider: Provider, accessKeyId: string, secretAccessKey: string): string {
   const nonce = randomBytes(12)
-  const cipher = createCipheriv('aes-256-gcm', configKey(), nonce)
+  const cipher = createCipheriv('aes-256-gcm', readOrCreateConfigKey(configKeyPath()), nonce)
   cipher.setAAD(Buffer.from(provider))
   const ciphertext = Buffer.concat([
     cipher.update(JSON.stringify({ accessKeyId, secretAccessKey })),
