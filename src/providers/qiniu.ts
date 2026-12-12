@@ -170,7 +170,7 @@ export function createQiniuImageClient(config: QiniuImageProviderOptions & Image
   return qiniuAdapter(config).client(config)
 }
 
-export type { QiniuKling26VideoInput, QiniuKlingO1VideoInput, QiniuKlingVideoInput, QiniuVideoClientOptions, QiniuWanVideoInput, QiniuWanVideoModel, QiniuWanVideoReference } from '../api/qiniu-video.js'
-export { createQiniuVideoClient } from '../api/qiniu-video.js'
+export type { QiniuKling26VideoInput, QiniuKlingO1VideoInput, QiniuKlingVideoInput, QiniuSeedance25FlashVideoInput, QiniuVideoClientOptions, QiniuWanVideoInput, QiniuWanVideoModel, QiniuWanVideoReference } from '../api/qiniu-video.js'
+export { createQiniuVideoClient, qiniuSeedance25FlashModel } from '../api/qiniu-video.js'
 
 export { QINIU_CHAT_MODELS } from './qiniu.models.js'

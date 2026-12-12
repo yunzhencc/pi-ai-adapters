@@ -1,8 +1,10 @@
 import type { JSX, KeyboardEvent } from 'react'
 import type { ArtifactPreview } from '../model/generation-presentation'
 import { ActionIcon, Button, CopyButton, Tooltip } from '@mantine/core'
-import { useEffect, useRef } from 'react'
-import { artifactUrl, generationSummary } from '../model/generation-presentation'
+import { useContext, useEffect, useRef } from 'react'
+import { mediaUrl } from '../lib/media-url'
+import { generationSummary } from '../model/generation-presentation'
+import { MediaSessionContext } from '../model/media-session-context'
 import { RecordIcon } from './generation-card'
 
 function fitDetailImage(image: HTMLImageElement | null): (() => void) | undefined {
@@ -38,6 +40,7 @@ export function ArtifactDetail({ preview, onSelect, onClose }: {
   onSelect: (index: number) => void
   onClose: () => void
 }): JSX.Element {
+  const sessionId = useContext(MediaSessionContext)
   const { artifacts, index, details, prompt } = preview
   const artifact = artifacts[index]
   const picture = artifact.mode === 'image'
@@ -47,7 +50,7 @@ export function ArtifactDetail({ preview, onSelect, onClose }: {
     ? generationSummary(details.input).split(' · ')
     : []
   const references = details?.input.references ?? []
-  const url = artifactUrl(artifact)
+  const url = mediaUrl(sessionId, artifact.mode, artifact.file)
 
   useEffect(() => {
     closeRef.current?.focus()
@@ -138,7 +141,7 @@ export function ArtifactDetail({ preview, onSelect, onClose }: {
           {references.length > 0 && (
             <div className="mt-3 flex flex-wrap gap-1.5" aria-label="参考图片">
               {references.map((file, referenceIndex) => (
-                <img key={file} className="size-10 rounded-[5px] object-cover" src={artifactUrl({ file, mode: 'image' })} alt={`参考图 ${referenceIndex + 1}`} loading="lazy" />
+                <img key={file} className="size-10 rounded-[5px] object-cover" src={mediaUrl(sessionId, 'image', file, 128)} alt={`参考图 ${referenceIndex + 1}`} loading="lazy" />
               ))}
             </div>
           )}

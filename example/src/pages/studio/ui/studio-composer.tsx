@@ -1,8 +1,8 @@
 import type { JSX } from 'react'
 import type { CreationMode } from '../model/creation-mode'
 import type { ComposerState } from '../model/studio-state'
-import { ActionIcon, Button, Group, Menu, Popover, ScrollArea, Text, TextInput, ThemeIcon } from '@mantine/core'
-import { useRef, useState } from 'react'
+import { ActionIcon, Group, Menu, ScrollArea, Text, ThemeIcon } from '@mantine/core'
+import { useRef } from 'react'
 import { maxGenerationReferences } from '@/shared/api'
 import { videoCapabilities } from '@/shared/model'
 import { documentFileAccept } from '../lib/upload-references'
@@ -99,8 +99,8 @@ export function StudioComposer({
   send,
 }: ComposerState): JSX.Element {
   const filePicker = useRef<HTMLInputElement>(null)
-  const [videoUrl, setVideoUrl] = useState('')
-  const supportsVideoEdit = mode === 'video' && videoCapabilities(video.model).modes.includes('edit')
+  const videoSource = mode === 'video' && videoCapabilities(video.model).videoSource
+  const supportsLocalVideo = videoSource === 'local-or-url'
   return (
     <div className="mx-auto w-[min(calc(100%_-_2*var(--gutter)),var(--column))] composer-wrap pb-[max(12px,env(safe-area-inset-bottom))]" inert={inert}>
       {error && <p className="m-0 mb-2 text-[#ffb4ae]" role="alert">{error}</p>}
@@ -114,9 +114,6 @@ export function StudioComposer({
         <ScrollArea.Autosize mah="30dvh" type="auto" scrollbarSize={6} scrollbars="y" classNames={{ content: 'block! min-w-0!' }}>
           <InlineReferencePreview editor={editor} />
         </ScrollArea.Autosize>
-        {mode === 'video' && video.mode === 'start-end' && (
-          <Text size="xs" c="dimmed" mx="xs">图片1为首帧，图片2为尾帧</Text>
-        )}
         <div
           className="composer-tools mt-auto flex min-h-(--control-size) items-center gap-2 [@media(max-width:640px)]:data-[video]:flex-wrap [@media(max-width:360px)]:data-[image]:flex-wrap"
           data-video={mode === 'video' || undefined}
@@ -129,7 +126,7 @@ export function StudioComposer({
                 ref={filePicker}
                 hidden
                 multiple
-                accept={supportsVideoEdit
+                accept={supportsLocalVideo
                   ? `${filePickerAccept.video},video/mp4,video/quicktime,.mp4,.mov`
                   : filePickerAccept[mode]}
                 onChange={(event) => {
@@ -144,9 +141,9 @@ export function StudioComposer({
                 color="gray"
                 radius={10}
                 className="[--ai-size:var(--control-size)]! [@media(hover:hover)]:enabled:hover:bg-[#ffffff12]!"
-                aria-label={supportsVideoEdit ? '上传参考图或源视频' : uploadLabels[mode]}
-                title={supportsVideoEdit ? '上传参考图或源视频' : uploadLabels[mode]}
-                disabled={busy || (mode !== 'agent' && referenceCount >= maxGenerationReferences && (!supportsVideoEdit || !!video.sourceVideo))}
+                aria-label={supportsLocalVideo ? '上传参考图或源视频' : uploadLabels[mode]}
+                title={supportsLocalVideo ? '上传参考图或源视频' : uploadLabels[mode]}
+                disabled={busy || (mode !== 'agent' && referenceCount >= maxGenerationReferences && (!supportsLocalVideo || !!video.sourceVideo))}
                 onMouseDown={event => event.preventDefault()}
                 onClick={() => filePicker.current?.click()}
               >
@@ -232,27 +229,6 @@ export function StudioComposer({
             <>
               <VideoModeMenu disabled={busy} activeMode={video.mode} modes={video.modes} onChange={video.selectMode} />
               <VideoParameters model={video.model} settings={video.settings} mode={video.mode} disabled={busy} onChange={video.onChange} />
-              {supportsVideoEdit && !video.sourceVideo && (
-                <Popover position="top" shadow="md">
-                  <Popover.Target>
-                    <ComposerModeButton disabled={busy}>视频链接</ComposerModeButton>
-                  </Popover.Target>
-                  <Popover.Dropdown>
-                    <TextInput label="源视频链接" placeholder="https://…" value={videoUrl} onChange={event => setVideoUrl(event.currentTarget.value)} />
-                    <Button
-                      type="button"
-                      mt="xs"
-                      disabled={!videoUrl.trim()}
-                      onClick={() => {
-                        video.addSourceVideo(videoUrl.trim())
-                        setVideoUrl('')
-                      }}
-                    >
-                      添加源视频
-                    </Button>
-                  </Popover.Dropdown>
-                </Popover>
-              )}
             </>
           )}
           <span className="flex-1" />

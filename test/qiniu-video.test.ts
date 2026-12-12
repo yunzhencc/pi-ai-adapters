@@ -285,3 +285,69 @@ describe('modelink Kling 2.5 Turbo', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 })
+
+it('routes Seedance 2.5 Flash modes and polls the shared Seedance queue', async () => {
+  const route = 'https://api.qnaigc.com/queue/bytedance/seedance-2.5'
+  const job = `${route}/requests/${requestId}`
+  const image = 'https://example.com/first.jpg'
+  const tail = 'https://example.com/last.jpg'
+  const reference = 'https://example.com/clip.mp4'
+  const fetch = vi.fn<typeof globalThis.fetch>()
+  const client = createQiniuVideoClient({
+    model: 'bytedance/doubao-seedance-2-5-flash-261115',
+    apiKey: 'test-key',
+    fetch,
+  })
+  const options = { prompt: 'A river in motion', duration: 8, generateAudio: false }
+  fetch.mockResolvedValueOnce(Response.json({ request_id: requestId }))
+  await client.submit({ ...options, type: 'text', aspectRatio: '16:9' })
+  fetch.mockResolvedValueOnce(Response.json({ request_id: requestId }))
+  await client.submit({
+    ...options,
+    type: 'image',
+    imageUrl: image,
+    tailImageUrl: tail,
+  })
+  fetch.mockResolvedValueOnce(Response.json({ request_id: requestId }))
+    .mockResolvedValueOnce(Response.json({ status: 'COMPLETED' }))
+    .mockResolvedValueOnce(Response.json({
+      result: {
+        video: { url: videoUrl },
+      },
+    }))
+  const ticket = await client.submit({
+    ...options,
+    type: 'reference',
+    videoUrls: [reference],
+  })
+  expect(await client.waitForResult(ticket)).toEqual({ url: videoUrl })
+  expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+    `${route}/flash/text-to-video`,
+    `${route}/flash/image-to-video`,
+    `${route}/flash/reference-to-video`,
+    `${job}/status`,
+    job,
+  ])
+  expect(new Headers(fetch.mock.calls[2][1]?.headers).get('authorization')).toBe('Key test-key')
+  expect(fetch.mock.calls.slice(0, 3).map(([, request]) => JSON.parse(String(request?.body)))).toEqual([
+    {
+      prompt: options.prompt,
+      duration: '8',
+      generate_audio: false,
+      aspect_ratio: '16:9',
+    },
+    {
+      prompt: options.prompt,
+      duration: '8',
+      generate_audio: false,
+      image_url: image,
+      end_image_url: tail,
+    },
+    {
+      prompt: options.prompt,
+      duration: '8',
+      generate_audio: false,
+      video_urls: [reference],
+    },
+  ])
+})

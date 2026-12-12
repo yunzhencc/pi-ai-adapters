@@ -2,9 +2,17 @@ import type { JSX } from 'react'
 import type { VideoMode, VideoModelId, VideoSettings } from '@/shared/model'
 import { Menu, Tooltip } from '@mantine/core'
 import { videoCapabilities, videoModeLabels } from '@/shared/model'
+import { ComposerIcon } from './composer-icon'
 import { ComposerModeButton, ParameterChevron } from './composer-mode-button'
-import { ComposerModeDropdown } from './composer-mode-dropdown'
 import { ParameterChoices, ParameterPopover } from './image-parameters'
+
+const videoModeIcons = {
+  'text': 'text',
+  'reference': 'reference',
+  'image': 'image',
+  'start-end': 'frames',
+  'edit': 'edit',
+} as const satisfies Record<VideoMode, string>
 
 export function VideoModeMenu({ disabled, activeMode, modes, onChange }: {
   disabled: boolean
@@ -14,34 +22,45 @@ export function VideoModeMenu({ disabled, activeMode, modes, onChange }: {
 }): JSX.Element {
   const label = activeMode ? videoModeLabels[activeMode] : '选择视频模式'
   return (
-    <Menu position="top-start" width={180} offset={8}>
+    <Menu position="top-start" width={160} offset={8}>
       <Menu.Target>
         <ComposerModeButton className="min-w-0! px-2!" classNames={{ label: 'gap-2' }} disabled={disabled} aria-label={`视频生成模式：${label}`}>
           {label}
           <ParameterChevron />
         </ComposerModeButton>
       </Menu.Target>
-      <ComposerModeDropdown label="视频生成模式">
+      <Menu.Dropdown aria-label="视频生成模式" className="rounded-xl! border-[#38393b]! bg-[#242526]! p-1!">
+        <Menu.Label className="flex h-7 items-center px-2! py-0! text-xs! font-medium!">视频生成模式</Menu.Label>
         <Menu.RadioGroup value={activeMode ?? ''}>
-          {modes.map(({ mode, reason }) => (
-            <Tooltip key={mode} label={reason} disabled={!reason} position="right">
-              <Menu.RadioItem
-                value={mode}
-                data-disabled={!!reason || undefined}
-                aria-disabled={!!reason}
-                onClick={(event) => {
-                  if (reason)
-                    event.preventDefault()
-                  else
-                    onChange(mode)
-                }}
-              >
-                {videoModeLabels[mode]}
-              </Menu.RadioItem>
-            </Tooltip>
-          ))}
+          <div className="mt-0.5 flex flex-col gap-0.5">
+            {modes.map(({ mode, reason }) => (
+              <Tooltip key={mode} label={reason} disabled={!reason} position="right">
+                <Menu.RadioItem
+                  value={mode}
+                  closeMenuOnClick={!reason}
+                  styles={{
+                    itemIndicator: { display: 'none' },
+                  }}
+                  className="h-8 rounded-lg! px-2! py-0! text-[13px]! text-[#eeede8]! data-[checked]:bg-white/8! [&[aria-disabled=true]]:bg-transparent! [&[aria-disabled=true]]:text-white/35!"
+                  data-disabled={!!reason || undefined}
+                  aria-disabled={!!reason}
+                  onClick={(event) => {
+                    if (reason)
+                      event.preventDefault()
+                    else
+                      onChange(mode)
+                  }}
+                >
+                  <span className="flex items-center gap-2">
+                    <ComposerIcon name={videoModeIcons[mode]} size={18} />
+                    {videoModeLabels[mode]}
+                  </span>
+                </Menu.RadioItem>
+              </Tooltip>
+            ))}
+          </div>
         </Menu.RadioGroup>
-      </ComposerModeDropdown>
+      </Menu.Dropdown>
     </Menu>
   )
 }

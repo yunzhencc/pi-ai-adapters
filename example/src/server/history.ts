@@ -77,7 +77,24 @@ function db(): DatabaseSync {
     );
     CREATE INDEX IF NOT EXISTS uploaded_documents_by_thread ON uploaded_documents (thread_id);
   `)
+  if (!database.prepare("SELECT 1 FROM pragma_table_info('uploaded_documents') WHERE name = 'has_original'").get())
+    database.exec('ALTER TABLE uploaded_documents ADD COLUMN has_original INTEGER NOT NULL DEFAULT 0')
+  database.exec('CREATE TABLE IF NOT EXISTS media_object_locations (key TEXT PRIMARY KEY, provider TEXT NOT NULL)')
+  if (!database.prepare("SELECT 1 FROM pragma_table_info('media_object_locations') WHERE name = 'public_url'").get())
+    database.exec('ALTER TABLE media_object_locations ADD COLUMN public_url TEXT')
   return database
+}
+
+export function mediaObjectProvider(key: string): string | undefined {
+  return db().prepare('SELECT provider FROM media_object_locations WHERE key = ?').get(key)?.provider as string | undefined
+}
+
+export function saveMediaObjectProvider(key: string, provider: string): void {
+  db().prepare('INSERT INTO media_object_locations (key, provider) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET provider = excluded.provider').run(key, provider)
+}
+
+export function forgetMediaObject(key: string): void {
+  db().prepare('DELETE FROM media_object_locations WHERE key = ?').run(key)
 }
 
 export function isDeletedThread(threadId: string): boolean {
@@ -187,8 +204,9 @@ export function readHistoryPage(threadId: string, before?: number, limit = 30): 
         ]
       : [],
   ))
+  const messages = decodeMessages(rows.reverse())
   return {
-    messages: decodeMessages(rows.reverse()),
+    messages,
     generations,
     before: cursor,
   }
@@ -229,11 +247,11 @@ export function saveMessage(threadId: string, message: ChatMessage): boolean {
   `).run(message.id, threadId, message.role, message.content, message.image ?? null, message.video ?? null, attachments, threadId).changes === 1
 }
 
-export function saveUploadedDocument(threadId: string, { id, name, text }: StoredDocument): boolean {
+export function saveUploadedDocument(threadId: string, { id, name, text }: StoredDocument, hasOriginal = false): boolean {
   return db().prepare(`
-    INSERT INTO uploaded_documents (id, thread_id, name, text) SELECT ?, ?, ?, ?
+    INSERT INTO uploaded_documents (id, thread_id, name, text, has_original) SELECT ?, ?, ?, ?, ?
     WHERE NOT EXISTS (SELECT 1 FROM deleted_threads WHERE thread_id = ?)
-  `).run(id, threadId, name, text, threadId).changes === 1
+  `).run(id, threadId, name, text, Number(hasOriginal), threadId).changes === 1
 }
 
 export function readDocument(threadId: string, id: string): StoredDocument | undefined {
@@ -438,7 +456,7 @@ export function renameThread(threadId: string, title: string): boolean {
 }
 
 export interface ThreadMediaFile {
-  kind: 'image' | 'video'
+  kind: 'image' | 'video' | 'document'
   filename: string
 }
 
@@ -471,7 +489,8 @@ export function deleteThread(threadId: string): 'missing' | 'busy' | ThreadMedia
       UNION SELECT 'video', video FROM messages WHERE thread_id = ? AND video IS NOT NULL
       UNION SELECT 'image', filename FROM uploaded_images WHERE thread_id = ?
       UNION SELECT 'video', filename FROM uploaded_videos WHERE thread_id = ?
-    `).all(threadId, threadId, threadId, threadId)
+      UNION SELECT 'document', id FROM uploaded_documents WHERE thread_id = ? AND has_original = 1
+    `).all(threadId, threadId, threadId, threadId, threadId)
 
     connection.prepare('INSERT INTO deleted_threads (thread_id) VALUES (?)').run(threadId)
     connection.prepare('DELETE FROM generation_records WHERE message_id IN (SELECT id FROM messages WHERE thread_id = ?)').run(threadId)
@@ -484,7 +503,9 @@ export function deleteThread(threadId: string): 'missing' | 'busy' | ThreadMedia
 
     const files: ThreadMediaFile[] = []
     for (const { kind, filename } of candidates) {
-      if ((kind === 'image' || kind === 'video') && typeof filename === 'string' && !hasStoredMedia(kind, filename))
+      if (kind === 'document' && typeof filename === 'string')
+        files.push({ kind, filename })
+      else if ((kind === 'image' || kind === 'video') && typeof filename === 'string' && !hasStoredMedia(kind, filename))
         files.push({ kind, filename })
     }
     connection.exec('COMMIT')

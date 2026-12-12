@@ -6,6 +6,13 @@ import { afterAll, beforeAll, it, vi } from 'vitest'
 import { readDocument, resolveDocumentAttachments, uploadDocument } from '../src/server/documents'
 import { deleteThread, readHistory, saveMessage } from '../src/server/history'
 
+const { writeMediaObject, deleteMediaObject } = vi.hoisted(() => ({
+  writeMediaObject: vi.fn(),
+  deleteMediaObject: vi.fn(),
+}))
+
+vi.mock('../src/server/media-storage', () => ({ writeMediaObject, deleteMediaObject }))
+
 let directory: string
 
 beforeAll(() => {
@@ -51,6 +58,9 @@ it('parses and persists an uploaded PDF, scopes references to its conversation a
   assert.equal(response.status, 200)
   const { id, name } = await response.json()
   assert.equal(name, 'sample.pdf')
+  assert.equal(writeMediaObject.mock.lastCall?.[0], 'document')
+  assert.equal(writeMediaObject.mock.lastCall?.[1], id)
+  assert.equal(writeMediaObject.mock.lastCall?.[2].toString(), pdf())
   assert.match(readDocument('one', id)?.text ?? '', /Sample document/)
   assert.equal(readDocument('two', id), undefined)
   assert.equal(resolveDocumentAttachments('two', [id]), undefined)
@@ -68,9 +78,17 @@ it('parses and persists an uploaded PDF, scopes references to its conversation a
   }
   assert.equal(saveMessage('one', message), true)
   assert.deepEqual(readHistory('one'), [message])
-  assert.deepEqual(deleteThread('one'), [])
+  assert.deepEqual(deleteThread('one'), [{ kind: 'document', filename: id }])
   assert.equal(readDocument('one', id), undefined)
   assert.equal((await upload('one', pdf(), 'sample.pdf')).status, 410)
+})
+
+it('cleans up the uploaded original if its conversation is deleted during upload', async () => {
+  saveMessage('removed-during-upload', { id: 'existing-message', role: 'user', content: 'hello' })
+  writeMediaObject.mockImplementationOnce(() => deleteThread('removed-during-upload'))
+  const response = await upload('removed-during-upload', 'sample', 'sample.txt', 'text/plain')
+  assert.equal(response.status, 410)
+  assert.deepEqual(deleteMediaObject.mock.lastCall, writeMediaObject.mock.lastCall?.slice(0, 2))
 })
 
 it('accepts TXT, Markdown and RTF without treating invalid binary or empty files as readable text', async () => {

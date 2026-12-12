@@ -1,5 +1,7 @@
 import type { DocumentAttachment } from '@/shared/api'
+import { Buffer } from 'node:buffer'
 import { isDeletedThread, readDocumentAttachment, readSessionMode, saveUploadedDocument } from './history'
+import { deleteMediaObject, writeMediaObject } from './media-storage'
 
 export { readDocument } from './history'
 
@@ -69,9 +71,8 @@ async function readDocumentUpload(request: Request): Promise<File | Response> {
   return file
 }
 
-async function parseDocument(file: File): Promise<{ text: string, format: string | null } | Response> {
+async function parseDocument(file: File, bytes: Buffer): Promise<{ text: string, format: string | null } | Response> {
   const { formatFromBytes, toMarkdownBytes } = await import('@firecrawl/anydoc')
-  const bytes = new Uint8Array(await file.arrayBuffer())
   const format = formatFromBytes(bytes)
   if (format
     ? !formats.has(format)
@@ -113,7 +114,8 @@ export async function uploadDocument(request: Request): Promise<Response> {
   const file = await readDocumentUpload(request)
   if (file instanceof Response)
     return file
-  const parsed = await parseDocument(file)
+  const bytes = Buffer.from(await file.arrayBuffer())
+  const parsed = await parseDocument(file, bytes)
   if (parsed instanceof Response)
     return parsed
   if (request.signal.aborted)
@@ -121,7 +123,23 @@ export async function uploadDocument(request: Request): Promise<Response> {
 
   const id = crypto.randomUUID()
   const name = file.name.split(/[\\/]/).at(-1)?.slice(0, 240).toWellFormed() || `文档.${parsed.format ?? 'txt'}`
-  if (!saveUploadedDocument(threadId, { id, name, text: parsed.text }))
-    return Response.json({ error: '此对话已删除。' }, { status: 410 })
-  return Response.json({ id, name })
+  try {
+    await writeMediaObject('document', id, bytes)
+  }
+  catch {
+    return Response.json({ error: '文档保存失败，请检查文件存储配置后重试。' }, { status: 502 })
+  }
+  let saved = false
+  try {
+    if (request.signal.aborted)
+      return new Response(null, { status: 408 })
+    saved = saveUploadedDocument(threadId, { id, name, text: parsed.text }, true)
+    if (!saved)
+      return Response.json({ error: '此对话已删除。' }, { status: 410 })
+    return Response.json({ id, name })
+  }
+  finally {
+    if (!saved)
+      await deleteMediaObject('document', id)
+  }
 }

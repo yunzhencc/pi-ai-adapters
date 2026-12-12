@@ -35,8 +35,8 @@ function quoteRestriction(mode: CreationMode, model: VideoModelId, busy: boolean
 }
 
 function videoQuoteRestriction(mode: CreationMode, model: VideoModelId, busy: boolean, source?: string): string | undefined {
-  if (mode !== 'video' || !videoCapabilities(model).modes.includes('edit'))
-    return '请选择支持视频编辑的模型'
+  if (mode !== 'video' || !videoCapabilities(model).videoSource)
+    return '请选择支持视频输入的模型'
   if (busy)
     return '任务处理中'
   if (source)
@@ -117,8 +117,12 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
         bulletList: false,
         orderedList: false,
       }),
-      InlineReference,
-      InlineVideo,
+      InlineReference.configure({
+        sessionId: () => activeThread.current,
+      }),
+      InlineVideo.configure({
+        sessionId: () => activeThread.current,
+      }),
       InlineDocument,
       Placeholder.configure({ placeholder: '描述你的想法，开始创作' }),
     ],
@@ -164,7 +168,11 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
         if (active) {
           if (messages.length > 0)
             publishThread(threadId)
-          installLatestHistory({ messages, generations, before }, threadId)
+          installLatestHistory({
+            messages,
+            generations,
+            before,
+          }, threadId)
           setOpenedTitle({ id: threadId, title: title ?? '新对话' })
           setSavedMode(mode)
           setDraftMode(runs.current.get(threadId)?.mode ?? 'agent')
@@ -316,7 +324,7 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
     setUploading(true)
     setError('')
     try {
-      await uploadReferences(editor, files, threadId, mode, controller, mode === 'video' && videoCapabilities(videoModel).modes.includes('edit'))
+      await uploadReferences(editor, files, threadId, mode, controller, mode === 'video' && videoCapabilities(videoModel).videoSource === 'local-or-url')
     }
     catch (cause) {
       if (!controller.signal.aborted) {
@@ -717,7 +725,6 @@ export function useStudioConversation(catalogs: StudioCatalogs): StudioState {
         mode: videoMode,
         modes: videoModeOptions(videoModel, references.length, !!sourceVideo),
         selectMode: setPreferredVideoMode,
-        addSourceVideo,
         sourceVideo,
       },
       changeMode,

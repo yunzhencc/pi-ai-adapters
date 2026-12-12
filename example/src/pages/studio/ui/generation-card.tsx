@@ -3,8 +3,10 @@ import type { ArtifactPreview, GenerationArtifact } from '../model/generation-pr
 import type { GenerationDetails } from '@/shared/api'
 import { ActionIcon, Group, Tooltip } from '@mantine/core'
 import { cn } from 'cn'
-import { useEffect, useId, useRef, useState } from 'react'
-import { artifactUrl, generationSummary } from '../model/generation-presentation'
+import { useContext, useEffect, useId, useRef, useState } from 'react'
+import { mediaUrl } from '../lib/media-url'
+import { generationSummary } from '../model/generation-presentation'
+import { MediaSessionContext } from '../model/media-session-context'
 
 const paths = {
   model: 'M4 8v9m5-13v16m6-13v9m5-11v14',
@@ -136,6 +138,7 @@ export function GenerationCard({ prompt, details, artifacts, pending, error, dis
   onQuoteVideo?: (file: string) => void
   videoQuoteUnavailable?: string
 }): JSX.Element {
+  const sessionId = useContext(MediaSessionContext)
   const [imageRatios, setImageRatios] = useState<ReadonlyMap<string, number>>(() => new Map())
   const [legacyMedia, setLegacyMedia] = useState<{ width: number, height: number, duration?: number }>()
   const mode = details?.input.mode ?? artifacts[0]?.mode
@@ -176,7 +179,7 @@ export function GenerationCard({ prompt, details, artifacts, pending, error, dis
       />
       <div className="generation-artifacts" data-multiple={resultCount > 1 || undefined} data-image-layout={imageLayout || undefined} data-single={resultCount === 1 || undefined}>
         {artifacts.map((artifact, index) => {
-          const url = artifactUrl(artifact)
+          const url = mediaUrl(sessionId, artifact.mode, artifact.file)
           const readLegacyMedia = !details && index === 0
           const picture = artifact.mode === 'image'
           const displayRatio = explicitImageRatio ?? imageRatios.get(artifact.file) ?? defaultImageRatio
@@ -196,7 +199,7 @@ export function GenerationCard({ prompt, details, artifacts, pending, error, dis
                 {artifact.mode === 'image'
                   ? (
                       <img
-                        src={url}
+                        src={mediaUrl(sessionId, 'image', artifact.file, 512)}
                         className="block max-h-[56dvh] w-full object-contain"
                         alt="生成的图片"
                         loading="lazy"
@@ -204,8 +207,6 @@ export function GenerationCard({ prompt, details, artifacts, pending, error, dis
                           const { naturalWidth: width, naturalHeight: height } = currentTarget
                           if (!explicitImageRatio && width > 0 && height > 0)
                             setImageRatios(previous => new Map(previous).set(artifact.file, width / height))
-                          if (readLegacyMedia)
-                            setLegacyMedia({ width, height })
                         }}
                       />
                     )

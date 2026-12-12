@@ -10,6 +10,7 @@ export default defineProject({
   },
   test: {
     name: 'example',
+    setupFiles: ['./test/media-storage-fixture.ts'],
     include: ['test/**/*.test.ts'],
   },
 })

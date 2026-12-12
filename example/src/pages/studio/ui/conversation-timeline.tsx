@@ -3,10 +3,12 @@ import type { VirtuosoHandle } from 'react-virtuoso'
 import type { TimelineState } from '../model/studio-state'
 import { ActionIcon, Button, CopyButton, Loader, Tooltip } from '@mantine/core'
 import { cn } from 'cn'
-import { useMemo, useRef } from 'react'
+import { useContext, useMemo, useRef } from 'react'
 import { Virtuoso } from 'react-virtuoso'
 import { Streamdown } from 'streamdown'
+import { mediaUrl } from '../lib/media-url'
 import { groupGenerationMessages } from '../model/group-generation-messages'
+import { MediaSessionContext } from '../model/media-session-context'
 import { ComposerIcon } from './composer-icon'
 import { GenerationCard } from './generation-card'
 import { UserMessageContent } from './user-message-content'
@@ -35,6 +37,7 @@ export function ConversationTimeline({
   editGeneration,
   retryGeneration,
 }: TimelineState): JSX.Element {
+  const sessionId = useContext(MediaSessionContext)
   const timeline = useRef<VirtuosoHandle>(null)
   const streaming = activeRun?.mode === 'agent' && activeRun.pending
   const visibleGeneration = showingHistory ? activeRun?.generation : undefined
@@ -151,12 +154,12 @@ export function ConversationTimeline({
                     : '回复'}
                 >
                   {message.role === 'assistant' && (video
-                    ? <video className="block max-h-[70dvh] max-w-full rounded-xl object-contain" src={`/api/videos?file=${encodeURIComponent(video)}`} aria-label="生成的视频" controls playsInline preload="metadata" />
+                    ? <video className="block max-h-[70dvh] max-w-full rounded-xl object-contain" src={mediaUrl(sessionId, 'video', video)} aria-label="生成的视频" controls playsInline preload="metadata" />
                     : image
                       ? (
                           <img
                             className="block max-h-[70dvh] max-w-full rounded-xl object-contain"
-                            src={`/api/images?file=${encodeURIComponent(image)}`}
+                            src={mediaUrl(sessionId, 'image', image, 1024)}
                             alt="生成的图片"
                           />
                         )

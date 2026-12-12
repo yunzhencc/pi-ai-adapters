@@ -3,17 +3,17 @@ import type { QiniuKlingO1VideoInput } from 'pi-ai-adapters/qiniu'
 import type { ThreadMediaFile } from './history'
 import type { GenerationInput, MediaCatalogs, ReferencePosition } from '@/shared/api'
 import type { ImageSettings, VideoMode, VideoModelId, VideoSettings } from '@/shared/model'
+import type { ImageThumbnailSize } from '@/shared/model/image-thumbnail'
 import { Buffer } from 'node:buffer'
-import { openAsBlob } from 'node:fs'
-import { mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
 import process from 'node:process'
-import { createQiniuImageClient, createQiniuImageProvider, createQiniuVideoClient } from 'pi-ai-adapters/qiniu'
+import { createQiniuImageClient, createQiniuImageProvider, createQiniuVideoClient, qiniuSeedance25FlashModel } from 'pi-ai-adapters/qiniu'
 import { createVolcengineImageClient, createVolcengineImageProvider } from 'pi-ai-adapters/volcengine'
 import sharp from 'sharp'
 import { localVideoSource, maxGenerationReferences, maxReferenceFileBytes, maxSourceVideoBytes, validReferencePositions, validVideoSource } from '@/shared/api'
 import { imageCapabilities, isWanModel, klingImageModel, normalizeImageSettings, normalizeVideoSettings, videoModeOptions } from '@/shared/model'
-import { chatDatabasePath, claimSessionMode, hasImageArtifact, hasStoredMedia, hasVideoArtifact, isDeletedThread, saveMediaExchange, saveUploadedMedia, trackThreadRun } from './history'
+import { imageThumbnailSizes, selectThumbnailSize, thumbnailName } from '@/shared/model/image-thumbnail'
+import { claimSessionMode, hasImageArtifact, hasStoredMedia, hasVideoArtifact, isDeletedThread, saveMediaExchange, saveUploadedMedia, trackThreadRun } from './history'
+import { deleteMediaObject, readMediaObject, signModelMediaObject, statMediaObject, writeMediaObject } from './media-storage'
 
 const queueImageModels = createQiniuImageProvider().getAllModels?.() ?? []
 const seedreamModels = createVolcengineImageProvider({ target: 'modelink' }).getAllModels?.() ?? []
@@ -21,6 +21,7 @@ const seedreamModels = createVolcengineImageProvider({ target: 'modelink' }).get
 const videoModels = [
   { id: 'alibaba/wan-3.0-prime', name: 'Wan 3.0 Prime' },
   { id: 'alibaba/wan-3.0', name: 'Wan 3.0' },
+  { id: qiniuSeedance25FlashModel, name: 'Seedance 2.5 Flash' },
   { id: 'kling-video-o1', name: 'Kling Video O1' },
   { id: 'kling-v2-6', name: 'Kling 2.6 Pro' },
   { id: 'kling-v2-5-turbo', name: 'Kling 2.5 Turbo' },
@@ -49,10 +50,6 @@ export const mediaModels: MediaCatalogs = {
 type MediaKind = 'image' | 'video'
 
 const maxVideoBytes = 100 * 1024 * 1024
-
-function mediaPath(kind: MediaKind, filename: string): string {
-  return join(dirname(chatDatabasePath()), `${kind}s`, filename)
-}
 
 function uploadedImageFormat(bytes: Buffer): string | undefined {
   if (bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a')
@@ -135,15 +132,12 @@ export async function uploadReference(request: Request): Promise<Response> {
 
 async function storeUploadedMedia(threadId: string, kind: MediaKind, format: string, bytes: Buffer): Promise<Response> {
   const filename = `${crypto.randomUUID()}.${format}`
-  const path = mediaPath(kind, filename)
-  await mkdir(dirname(path), { recursive: true })
-  const handle = await open(path, 'wx')
+  await writeMediaObject(kind, filename, bytes)
   try {
-    await handle.writeFile(bytes).finally(() => handle.close())
     saveUploadedMedia(threadId, filename, kind)
   }
   catch (error) {
-    await unlink(path)
+    await deleteMediaObject(kind, filename)
     if (isDeletedThread(threadId))
       return Response.json({ error: '此对话已删除。' }, { status: 410 })
     throw error
@@ -158,121 +152,140 @@ function mediaFormat(kind: MediaKind, filename: string): string | undefined {
     : undefined
 }
 
-const thumbnailSizes = {
-  chip: { width: 32, height: 32, fit: 'cover' },
-  preview: { width: 560, withoutEnlargement: true },
-} as const
-
-type ThumbnailVariant = keyof typeof thumbnailSizes
 const pendingThumbnails = new Map<string, Promise<void>>()
 
-function thumbnailPath(filename: string, variant: ThumbnailVariant): string {
-  return `${mediaPath('image', filename)}.${variant}.webp`
-}
-
-async function serveThumbnail(filename: string, variant: ThumbnailVariant): Promise<Response> {
-  const path = thumbnailPath(filename, variant)
-  async function openThumbnail(): Promise<Blob | null> {
-    try {
-      return await openAsBlob(path, { type: 'image/webp' })
-    }
-    catch {
-      return null
-    }
-  }
-  let file = await openThumbnail()
-  if (!file) {
-    let pending = pendingThumbnails.get(path)
+async function serveThumbnail(filename: string, size: ImageThumbnailSize): Promise<Response> {
+  const name = thumbnailName(filename, size)
+  const read = (): Promise<Buffer | null> => readMediaObject('image', name).catch(() => null)
+  let bytes = await read()
+  if (!bytes) {
+    let pending = pendingThumbnails.get(name)
     if (!pending) {
-      const temporary = `${path}.${crypto.randomUUID()}.tmp`
       pending = (async () => {
-        try {
-          await sharp(mediaPath('image', filename))
-            .autoOrient()
-            .resize(thumbnailSizes[variant])
-            .webp()
-            .toFile(temporary)
-          if (hasStoredMedia('image', filename))
-            await rename(temporary, path)
+        const source = await readMediaObject('image', filename)
+        const thumbnail = await sharp(source).autoOrient().resize({
+          width: size,
+          height: size,
+          fit: 'inside',
+          withoutEnlargement: true,
+        }).webp().toBuffer()
+        if (hasStoredMedia('image', filename)) {
+          await writeMediaObject('image', name, thumbnail)
           if (!hasStoredMedia('image', filename))
-            await unlink(path).catch(() => {})
+            await deleteMediaObject('image', name)
         }
-        finally {
-          await unlink(temporary).catch(() => {})
-          pendingThumbnails.delete(path)
-        }
-      })()
-      pendingThumbnails.set(path, pending)
+      })().finally(() => pendingThumbnails.delete(name))
+      pendingThumbnails.set(name, pending)
     }
     await pending.catch(() => {})
-    file = await openThumbnail()
+    bytes = await read()
   }
-  if (!file)
+  if (!bytes)
     return new Response(null, { status: 404 })
-  return new Response(file, {
+  return new Response(new Uint8Array(bytes), {
     headers: {
       'Content-Type': 'image/webp',
-      'Content-Length': String(file.size),
-      'Cache-Control': 'private, max-age=86400',
+      'Content-Length': String(bytes.length),
+      'Cache-Control': 'private, no-store',
+      'Cross-Origin-Resource-Policy': 'same-origin',
       'X-Content-Type-Options': 'nosniff',
     },
   })
 }
 
 export async function removeThreadMedia(files: ThreadMediaFile[]): Promise<void> {
-  // Older databases may contain arbitrary filenames. Only unlink files managed by this app.
-  await Promise.allSettled(files.filter(({ kind, filename }) => mediaFormat(kind, filename))
-    .flatMap(({ kind, filename }) => kind === 'image'
+  await Promise.allSettled(files.flatMap(({ kind, filename }) => {
+    if (kind === 'document') {
+      return /^[0-9a-f-]{36}$/i.test(filename)
+        ? [
+            deleteMediaObject(kind, filename),
+          ]
+        : []
+    }
+    if (!mediaFormat(kind, filename))
+      return []
+    const names = kind === 'image'
       ? [
-          mediaPath(kind, filename),
-          thumbnailPath(filename, 'chip'),
-          thumbnailPath(filename, 'preview'),
+          filename,
+          ...imageThumbnailSizes.map(size => thumbnailName(filename, size)),
+          `${filename}.chip.webp`,
+          `${filename}.preview.webp`,
         ]
-      : [
-          mediaPath(kind, filename),
-        ])
-    .map(path => unlink(path)))
+      : [filename]
+    return names.map(name => deleteMediaObject(kind, name))
+  }))
+}
+
+function requestedThumbnail(kind: MediaKind, params: URLSearchParams): ImageThumbnailSize | null | undefined {
+  if (kind !== 'image')
+    return
+  if (params.has('size')) {
+    const size = Number(params.get('size'))
+    return Number.isSafeInteger(size)
+      ? selectThumbnailSize(size)
+      : null
+  }
+  switch (params.get('variant')) {
+    case 'chip': return 128
+    case 'preview': return 512
+  }
 }
 
 export async function serveMedia(request: Request, kind: MediaKind = 'image'): Promise<Response> {
   const params = new URL(request.url).searchParams
   const filename = params.get('file') ?? ''
-  const variant = params.get('variant')
   const format = mediaFormat(kind, filename)
-  if (!format || !hasStoredMedia(kind, filename))
+  const threadId = params.get('sessionId')
+  if (!format || !threadId || !(kind === 'image'
+    ? hasImageArtifact(threadId, filename)
+    : hasVideoArtifact(threadId, filename))) {
     return new Response(null, { status: 404 })
-  if (kind === 'image' && (variant === 'chip' || variant === 'preview'))
-    return serveThumbnail(filename, variant)
+  }
+  const thumbnail = requestedThumbnail(kind, params)
+  if (thumbnail === null)
+    return new Response(null, { status: 400 })
+  if (thumbnail)
+    return serveThumbnail(filename, thumbnail)
   const contentType = format === 'mov'
     ? 'video/quicktime'
     : `${kind}/${format}`
-  const file = await openAsBlob(mediaPath(kind, filename), { type: contentType }).catch(() => null)
-  if (!file)
-    return new Response(null, { status: 404 })
-
-  const headers = new Headers({ 'Content-Type': contentType, 'Accept-Ranges': 'bytes', 'X-Content-Type-Options': 'nosniff' })
+  const headers = new Headers({
+    'Content-Type': contentType,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'private, no-store',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'X-Content-Type-Options': 'nosniff',
+  })
   const range = request.headers.get('range')
   if (kind !== 'video' || !range) {
-    headers.set('Content-Length', String(file.size))
-    return new Response(file, { headers })
+    const file = await readMediaObject(kind, filename).catch(() => null)
+    if (!file)
+      return new Response(null, { status: 404 })
+    headers.set('Content-Length', String(file.length))
+    return new Response(new Uint8Array(file), { headers })
   }
 
+  const metadata = await statMediaObject(kind, filename).catch(() => null)
+  if (!metadata)
+    return new Response(null, { status: 404 })
+  const { size } = metadata
   const match = /^bytes=(\d*)-(\d*)$/.exec(range)
   const first = match?.[1]
   const last = match?.[2]
   const start = first
     ? Number(first)
-    : Math.max(0, file.size - Number(last))
+    : Math.max(0, size - Number(last))
   const end = first && last
-    ? Math.min(file.size - 1, Number(last))
-    : file.size - 1
+    ? Math.min(size - 1, Number(last))
+    : size - 1
   if (!match || (!first && !last) || !Number.isSafeInteger(start) || start > end) {
-    headers.set('Content-Range', `bytes */${file.size}`)
+    headers.set('Content-Range', `bytes */${size}`)
     return new Response(null, { status: 416, headers })
   }
-  headers.set('Content-Range', `bytes ${start}-${end}/${file.size}`)
+  headers.set('Content-Range', `bytes ${start}-${end}/${size}`)
   headers.set('Content-Length', String(end - start + 1))
-  return new Response(file.slice(start, end + 1), { status: 206, headers })
+  const bytes = await readMediaObject(kind, filename, { start, end })
+  return new Response(new Uint8Array(bytes), { status: 206, headers })
 }
 
 interface ResolvedReference {
@@ -294,8 +307,12 @@ export async function resolveReferences(threadId: string, input: unknown, video 
       throw new Error('找不到此会话中的参考图片。')
     if (video && !['png', 'jpeg', 'webp'].includes(format))
       throw new Error('参考图片须为 PNG、JPEG 或 WebP。')
-    const path = mediaPath('image', filename)
-    references.push({ filename, data: await readFile(path, 'base64'), mimeType: `image/${format}` })
+    const bytes = await readMediaObject('image', filename)
+    references.push({
+      filename,
+      data: bytes.toString('base64'),
+      mimeType: `image/${format}`,
+    })
   }
   return references
 }
@@ -321,13 +338,22 @@ function klingO1Input(settings: VideoSettings, prompt: string, images: string[],
         tailImageUrl: images[1],
       }
     case 'reference':
-      return {
-        type: 'reference',
-        prompt,
-        duration,
-        aspectRatio,
-        imageUrls: images,
-      }
+      return video.url
+        ? {
+            type: 'video-reference',
+            prompt,
+            duration,
+            aspectRatio,
+            videoUrl: video.url,
+            imageUrls: images.length ? images : undefined,
+          }
+        : {
+            type: 'reference',
+            prompt,
+            duration,
+            aspectRatio,
+            imageUrls: images,
+          }
     case 'edit':
       return {
         type: 'video-edit',
@@ -345,7 +371,46 @@ function klingO1Input(settings: VideoSettings, prompt: string, images: string[],
   }
 }
 
+async function seedanceFlashResult(prompt: string, settings: VideoSettings, references: ResolvedReference[], apiKey: string, signal: AbortSignal, video: VideoSource): Promise<string> {
+  const client = createQiniuVideoClient({ apiKey, model: qiniuSeedance25FlashModel })
+  const images = references.map(({ data, mimeType }) => `data:${mimeType};base64,${data}`)
+  const { aspectRatio, duration, resolution, audio } = settings
+  const options = {
+    prompt,
+    duration,
+    resolution: resolution === '480P'
+      ? '480p' as const
+      : '720p' as const,
+    generateAudio: audio,
+  }
+  const ratio = aspectRatio === 'adaptive'
+    ? 'auto'
+    : aspectRatio
+  const submitOptions = { signal }
+  const ticket = video.mode === 'image' || video.mode === 'start-end'
+    ? await client.submit({
+        ...options,
+        type: 'image',
+        imageUrl: images[0]!,
+        tailImageUrl: images[1],
+      }, submitOptions)
+    : video.mode === 'reference'
+      ? await client.submit({
+          ...options,
+          type: 'reference',
+          aspectRatio: ratio,
+          imageUrls: images.length ? images : undefined,
+          videoUrls: video.url
+            ? [video.url]
+            : undefined,
+        }, submitOptions)
+      : await client.submit({ ...options, type: 'text', aspectRatio: ratio }, submitOptions)
+  return (await client.waitForResult(ticket, { signal, timeoutMs: 600_000 })).url
+}
+
 async function videoResultUrl(model: VideoModelId, prompt: string, settings: VideoSettings, references: ResolvedReference[], apiKey: string, signal: AbortSignal, video: VideoSource): Promise<string> {
+  if (model === qiniuSeedance25FlashModel)
+    return seedanceFlashResult(prompt, settings, references, apiKey, signal, video)
   const waitOptions = { signal, timeoutMs: 600_000 }
   if (isWanModel(model)) {
     const client = createQiniuVideoClient({ apiKey, model })
@@ -387,7 +452,7 @@ async function videoResultUrl(model: VideoModelId, prompt: string, settings: Vid
   return (await client.waitForResult(ticket, waitOptions)).url
 }
 
-async function saveVideo(path: string, url: string, signal: AbortSignal): Promise<void> {
+async function saveVideo(filename: string, url: string, signal: AbortSignal): Promise<void> {
   const download = new URL(url)
   if (download.origin !== 'https://aitoken-video.qnaigc.com' || download.username || download.password)
     throw new Error('Unexpected video origin')
@@ -397,7 +462,7 @@ async function saveVideo(path: string, url: string, signal: AbortSignal): Promis
     throw new Error('Video download failed')
 
   const reader = response.body.getReader()
-  const file = await open(path, 'wx+')
+  const chunks: Uint8Array[] = []
   try {
     let size = 0
     while (true) {
@@ -407,14 +472,14 @@ async function saveVideo(path: string, url: string, signal: AbortSignal): Promis
       size += value.byteLength
       if (size > maxVideoBytes)
         throw new Error('Video exceeds the size limit')
-      await file.writeFile(value)
+      chunks.push(value)
     }
-    const header = Buffer.alloc(8)
-    if (size < 8 || (await file.read(header, 0, 8, 0)).bytesRead !== 8 || header.toString('ascii', 4) !== 'ftyp')
+    const bytes = Buffer.concat(chunks, size)
+    if (size < 8 || bytes.toString('ascii', 4, 8) !== 'ftyp')
       throw new Error('Expected an MP4 video')
+    await writeMediaObject('video', filename, bytes)
   }
   finally {
-    await file.close()
     await reader.cancel().catch(() => {})
   }
 }
@@ -428,8 +493,11 @@ function seedreamSize({ size, aspectRatio }: ImageSettings): string {
   return `${Math.round(width * scale)}x${Math.round(height * scale)}`
 }
 
-async function generateImages(model: string, prompt: string, settings: ImageSettings, references: ImageReference[], apiKey: string, signal: AbortSignal): Promise<{ format: string, data: string }[]> {
+async function generateImages(model: string, prompt: string, settings: ImageSettings, sources: ResolvedReference[], apiKey: string, signal: AbortSignal): Promise<{ format: string, data: string }[]> {
   const kling = model === klingImageModel
+  const references: ImageReference[] = kling
+    ? await Promise.all(sources.map(async ({ filename }) => ({ url: await signModelMediaObject('image', filename) })))
+    : sources.map(({ data, mimeType }) => ({ data, mimeType }))
   const seedream = seedreamModels.some(item => item.id === model)
   const client = seedream
     ? createVolcengineImageClient({ apiKey, target: 'modelink' })
@@ -483,12 +551,9 @@ function readSettings<Settings extends ImageSettings | VideoSettings>(
     return settings
 }
 
-async function resolveGenerationReferences(threadId: string, input: unknown, modelId: string, videoModel: VideoModelId | undefined): Promise<ResolvedReference[] | Response> {
+async function resolveGenerationReferences(threadId: string, input: unknown, videoModel: VideoModelId | undefined): Promise<ResolvedReference[] | Response> {
   try {
-    const references = await resolveReferences(threadId, input, videoModel !== undefined)
-    if (modelId === klingImageModel && references.length)
-      return Response.json({ error: 'Kling Image 4.0 仅接受公网参考图 URL。请移除本地参考图后重试。' }, { status: 400 })
-    return references
+    return await resolveReferences(threadId, input, videoModel !== undefined)
   }
   catch (error) {
     return Response.json({
@@ -504,7 +569,9 @@ async function resolveVideoSource(threadId: string, model: VideoModelId | undefi
     return
   const { sourceVideo } = input
   const mode = input.videoMode === undefined
-    ? (references.length ? 'reference' : 'text')
+    ? (references.length || sourceVideo
+        ? 'reference'
+        : 'text')
     : input.videoMode
   if (sourceVideo !== undefined && !validVideoSource(sourceVideo))
     return Response.json({ error: '无效的源视频。' }, { status: 400 })
@@ -512,12 +579,12 @@ async function resolveVideoSource(threadId: string, model: VideoModelId | undefi
   if (!option || option.reason)
     return Response.json({ error: option?.reason ?? '所选模型不支持此视频模式。' }, { status: 400 })
 
-  const url = sourceVideo && await sourceVideoUrl(threadId, sourceVideo)
+  const url = sourceVideo && await sourceVideoUrl(threadId, sourceVideo, model === qiniuSeedance25FlashModel)
   if (url instanceof Response)
     return url
   const bytes = references.reduce((total, reference) => total + reference.data.length + 64, Buffer.byteLength(JSON.stringify(prompt)))
-  if (model === 'kling-video-o1' && bytes + (url?.length ?? 0) > 9_990_000)
-    return Response.json({ error: 'Kling Video O1 请求上限为 10 MB，请缩小素材或使用公网视频链接。' }, { status: 400 })
+  if ((model === 'kling-video-o1' || model === qiniuSeedance25FlashModel) && bytes + (url?.length ?? 0) > 9_990_000)
+    return Response.json({ error: '所选模型请求上限为 10 MB，请缩小素材或使用公网视频链接。' }, { status: 400 })
   return {
     model,
     mode: option.mode,
@@ -526,22 +593,23 @@ async function resolveVideoSource(threadId: string, model: VideoModelId | undefi
   }
 }
 
-async function sourceVideoUrl(threadId: string, source: string): Promise<string | Response> {
+async function sourceVideoUrl(threadId: string, source: string, requiresUrl: boolean): Promise<string | Response> {
   const format = localVideoSource.exec(source)?.[1]
   if (!format)
     return source
-  const path = mediaPath('video', source)
-  const file = hasVideoArtifact(threadId, source) && await stat(path).catch(() => undefined)
-  if (!file)
+  const metadata = hasVideoArtifact(threadId, source) && await statMediaObject('video', source).catch(() => undefined)
+  if (!metadata)
     return Response.json({ error: '找不到此会话中的源视频。' }, { status: 400 })
-  if (file.size > maxSourceVideoBytes)
+  if (requiresUrl)
+    return signModelMediaObject('video', source).catch(() => Response.json({ error: '无法生成私有源视频的临时链接。' }, { status: 400 }))
+  if (metadata.size > maxSourceVideoBytes)
     return Response.json({ error: '本地源视频不能超过 7 MB。请压缩视频或使用公网视频链接。' }, { status: 400 })
-  const bytes = await readFile(path, 'base64').catch(() => undefined)
-  if (!bytes)
+  const file = await readMediaObject('video', source).catch(() => undefined)
+  if (!file)
     return Response.json({ error: '无法读取源视频。' }, { status: 400 })
   return `data:video/${format === 'mov'
     ? 'quicktime'
-    : 'mp4'};base64,${bytes}`
+    : 'mp4'};base64,${file.toString('base64')}`
 }
 
 export async function generateMedia(request: Request, kind: MediaKind = 'image'): Promise<Response> {
@@ -578,7 +646,7 @@ export async function generateMedia(request: Request, kind: MediaKind = 'image')
   if (!apiKey)
     return Response.json({ error: '请先为创作台配置 QINIU_API_KEY。' }, { status: 503 })
 
-  const references = await resolveGenerationReferences(threadId, input?.references, model.id, videoModel?.id)
+  const references = await resolveGenerationReferences(threadId, input?.references, videoModel?.id)
   if (references instanceof Response)
     return references
   const positions: unknown = input?.referencePositions
@@ -605,16 +673,9 @@ async function generateVideos(model: VideoModelId, prompt: string, settings: Vid
     : prompt
   const results = await Promise.allSettled(Array.from({ length: settings.count }, async () => {
     const filename = `${crypto.randomUUID()}.mp4`
-    const path = mediaPath('video', filename)
-    try {
-      const url = await videoResultUrl(model, videoPrompt, settings, references, apiKey, signal, video)
-      await saveVideo(path, url, signal)
-      return filename
-    }
-    catch (error) {
-      await unlink(path).catch(() => {})
-      throw error
-    }
+    const url = await videoResultUrl(model, videoPrompt, settings, references, apiKey, signal, video)
+    await saveVideo(filename, url, signal)
+    return filename
   }))
   return results.flatMap(result => result.status === 'fulfilled'
     ? [result.value]
@@ -651,15 +712,14 @@ async function generateExchange(
   ])
   const files: string[] = []
   try {
-    await mkdir(dirname(mediaPath(kind, 'output')), { recursive: true })
     if (video) {
       files.push(...await generateVideos(video.model, prompt, settings as VideoSettings, references, apiKey, signal, video, referencePositions))
     }
     else {
-      for (const image of await generateImages(model.id, prompt, settings as ImageSettings, references.map(({ data, mimeType }) => ({ data, mimeType })), apiKey, signal)) {
+      for (const image of await generateImages(model.id, prompt, settings as ImageSettings, references, apiKey, signal)) {
         const filename = `${crypto.randomUUID()}.${image.format}`
         files.push(filename)
-        await writeFile(mediaPath(kind, filename), Buffer.from(image.data, 'base64'), { flag: 'wx' })
+        await writeMediaObject(kind, filename, Buffer.from(image.data, 'base64'))
       }
     }
     if (!files.length)
@@ -710,7 +770,7 @@ async function generateExchange(
     })
   }
   catch {
-    await Promise.allSettled(files.map(filename => unlink(mediaPath(kind, filename))))
+    await Promise.allSettled(files.map(filename => deleteMediaObject(kind, filename)))
     if (isDeletedThread(threadId))
       return Response.json({ error: '此对话已删除。' }, { status: 410 })
     return Response.json({ error: `${label}生成失败，请重试。` }, { status: 502 })

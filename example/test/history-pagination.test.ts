@@ -31,6 +31,7 @@ it('pages newest history first without splitting generated artifacts or mixing s
       'image-2',
       'latest',
     ])
+    assert.ok(!('publicMediaUrls' in first))
     assert.ok(first.before)
     saveMessage('one', { id: 'new', role: 'assistant', content: 'New response' })
     const second = readHistoryPage('one', first.before, 2)

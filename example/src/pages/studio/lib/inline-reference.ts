@@ -3,7 +3,9 @@ import type { Editor, JSONContent } from '@tiptap/react'
 import type { DocumentAttachment, DocumentPosition, GenerationInput, ReferencePosition } from '@/shared/api'
 import { NodeSelection, Plugin, TextSelection } from '@tiptap/pm/state'
 import { Node } from '@tiptap/react'
-import { validReferencePositions, validVideoSource } from '@/shared/api'
+import { localVideoSource, validReferencePositions, validVideoSource } from '@/shared/api'
+
+import { mediaUrl } from './media-url'
 
 const name = 'imageReference'
 const documentName = 'documentReference'
@@ -50,7 +52,18 @@ export function inlineSourceVideo(doc: JSONContent): string | undefined {
   }
 }
 
+export function referenceVideoUrl(source: string, sessionId: string): string {
+  return localVideoSource.test(source)
+    ? mediaUrl(sessionId, 'video', source)
+    : source
+}
+
 export const InlineVideo = Node.create({
+  addOptions() {
+    return {
+      sessionId: (): string => '',
+    }
+  },
   name: videoName,
   inline: true,
   group: 'inline',
@@ -79,15 +92,38 @@ export const InlineVideo = Node.create({
     return ''
   },
   renderHTML({ node }) {
+    const source = String(node.attrs.source)
     return [
       'span',
       {
-        'class': 'attachment-chip editable-attachment mx-0.5 mb-1 px-1.5 align-middle',
+        'class': 'inline-video-reference attachment-chip editable-attachment mx-0.5 mb-1 gap-[5px] bg-[#202123] pr-[5px] pl-[3px] align-middle data-[preview-open=true]:border-[#0da7d5]',
         'contenteditable': 'false',
-        'data-source-video': node.attrs.source,
-        'aria-label': '源视频',
+        'data-source-video': source,
+        'aria-label': '视频1',
       },
-      '源视频',
+      [
+        'span',
+        { class: 'relative block size-4 shrink-0 overflow-hidden rounded-sm bg-white/10' },
+        [
+          'video',
+          {
+            class: 'pointer-events-none size-full object-cover',
+            src: validVideoSource(source)
+              ? referenceVideoUrl(source, this.options.sessionId())
+              : null,
+            muted: '',
+            playsinline: '',
+            preload: 'metadata',
+            draggable: 'false',
+          },
+        ],
+        [
+          'span',
+          { 'class': 'pointer-events-none absolute inset-0 grid place-items-center bg-black/30 text-[9px] leading-none text-white', 'aria-hidden': 'true' },
+          '▶',
+        ],
+      ],
+      ['span', '视频1'],
     ]
   },
 })
@@ -293,6 +329,11 @@ export function clearInlineReferences(editor: Editor): void {
 }
 
 export const InlineReference = Node.create({
+  addOptions() {
+    return {
+      sessionId: (): string => '',
+    }
+  },
   name,
   inline: true,
   group: 'inline',
@@ -337,7 +378,7 @@ export const InlineReference = Node.create({
         'img',
         {
           class: 'block size-4 rounded-sm object-cover',
-          src: `/api/images?file=${encodeURIComponent(file)}&variant=chip`,
+          src: mediaUrl(this.options.sessionId(), 'image', file, 128),
           alt: '',
           decoding: 'async',
           draggable: 'false',

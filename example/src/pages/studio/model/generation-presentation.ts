@@ -25,10 +25,6 @@ export interface ArtifactPreview {
   index: number
 }
 
-export function artifactUrl({ mode, file }: GenerationArtifact): string {
-  return `/api/${mode}s?file=${encodeURIComponent(file)}`
-}
-
 export function generationSummary(input: GenerationInput): string {
   const settings = input.settings
   const ratio = settings.aspectRatio === 'auto' || settings.aspectRatio === 'adaptive'

@@ -1,8 +1,9 @@
 import type { HTMLAttributes, JSX } from 'react'
 import type { SidebarState } from '../model/studio-state'
 import type { ChatThread } from '@/shared/api'
-import { ActionIcon, Button, Drawer, Menu, Modal, ScrollArea, Text } from '@mantine/core'
+import { ActionIcon, Button, Drawer, Menu, Modal, ScrollArea, Text, Tooltip } from '@mantine/core'
 import { useDisclosure, useWindowEvent } from '@mantine/hooks'
+import { Link } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { useCallback, useRef, useState } from 'react'
 
@@ -281,6 +282,18 @@ export function ConversationSidebar({ resizeHandle, threads, pageStatus, nextCur
       {error && !deleteTarget && <p className="my-2 text-[13px] text-[#ffa8a8]" role="alert">{error}</p>}
     </>
   )
+  const consoleEntry = (
+    <div className="mt-auto flex shrink-0 justify-end pt-2">
+      <Tooltip label="控制台">
+        <ActionIcon component={Link} to="/console" aria-label="控制台" variant="subtle" color="gray" size={32}>
+          <svg aria-hidden="true" width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M10 3h4l.7 2.5 1.8 1 2.5-.7 2 3.4-1.8 1.9V13l1.8 1.8-2 3.4-2.5-.7-1.8 1L14 21h-4l-.7-2.5-1.8-1-2.5.7-2-3.4L4.8 13v-1.9L3 9.2l2-3.4 2.5.7 1.8-1Z" />
+          </svg>
+        </ActionIcon>
+      </Tooltip>
+    </div>
+  )
   return (
     <>
       <aside id="conversation-sidebar" className="relative flex min-h-0 flex-col bg-[#121212] px-3 pb-3.5 [border-inline-end:1px_solid_#ffffff14] [@media(max-width:540px)]:hidden" aria-label="会话栏">
@@ -293,6 +306,7 @@ export function ConversationSidebar({ resizeHandle, threads, pageStatus, nextCur
         {resizeHandle['data-dragging'] && <div aria-hidden="true" className="fixed inset-0 z-1000 cursor-col-resize touch-none select-none" />}
         <div className="flex min-h-16! shrink-0 items-center ps-[22px]! -mx-3">{brand}</div>
         {!opened && menu}
+        {consoleEntry}
       </aside>
       <div className="absolute inset-x-0 top-0 z-2 hidden h-16 items-center gap-3 px-5 [@media(max-width:540px)]:flex">
         <ActionIcon size={32} aria-label="打开会话栏" variant="default" onClick={open}>
@@ -320,6 +334,7 @@ export function ConversationSidebar({ resizeHandle, threads, pageStatus, nextCur
           }}
         >
           {menu}
+          {consoleEntry}
         </Drawer>
       )}
       <Modal

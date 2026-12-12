@@ -127,7 +127,7 @@ it('validates image settings, forwards dimensions and saves the successful image
     })
     assert.deepEqual(generation, readGenerations('first')[user.id])
     assert.deepEqual(readGenerations('other'), {})
-    const image = await serveMedia(new Request(`http://localhost/api/images?file=${assistant.image}`))
+    const image = await serveMedia(new Request(`http://localhost/api/images?sessionId=first&file=${assistant.image}`))
     assert.equal(image.headers.get('content-type'), 'image/png')
     assert.equal(Buffer.from(await image.arrayBuffer()).toString('base64'), png)
     assert.equal((await serveMedia(new Request('http://localhost/api/images?file=..%2Fchat.sqlite'))).status, 404)
@@ -200,7 +200,7 @@ it('submits a Kling series once and replays all images from the saved settings',
     assert.equal(additionalImages.length, 1)
     assert.deepEqual(readHistory('series'), [user, assistant, ...additionalImages])
     for (const [index, { image }] of [assistant, ...additionalImages].entries()) {
-      const media = await serveMedia(new Request(`http://localhost/api/images?file=${image}`))
+      const media = await serveMedia(new Request(`http://localhost/api/images?sessionId=series&file=${image}`))
       assert.equal(Buffer.from(await media.arrayBuffer()).toString('base64'), output[index].data)
     }
     const saved = readGenerations('series')[user.id].input

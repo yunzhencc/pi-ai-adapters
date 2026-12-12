@@ -25,7 +25,6 @@ export interface ComposerState {
     mode?: VideoMode
     modes: { mode: VideoMode, reason?: string }[]
     selectMode: (mode: VideoMode) => void
-    addSourceVideo: (source: string) => void
     sourceVideo?: string
   }
   changeMode: (mode: CreationMode) => Promise<boolean>

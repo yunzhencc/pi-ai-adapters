@@ -1,0 +1,430 @@
+import type { FormEvent, JSX } from 'react'
+import { ActionIcon, Button, Drawer, Group, Modal, PasswordInput, Select, Stack, TextInput, Tooltip } from '@mantine/core'
+import { Link } from '@tanstack/react-router'
+import { useEffect, useState } from 'react'
+import alibabaCloudLogo from './alibabacloud-color.svg'
+import qiniuLogo from './qiniu-color.svg'
+import tencentCloudLogo from './tencentcloud-color.svg'
+import volcengineLogo from './volcengine-color.svg'
+
+const vendors = {
+  tos: {
+    title: '火山 TOS',
+    color: '#78a5ff',
+    logo: volcengineLogo,
+    region: 'cn-beijing',
+    endpoint: 'https://tos-s3-cn-beijing.volces.com',
+    bucket: 'studio-media',
+  },
+  oss: {
+    title: '阿里 OSS',
+    color: '#ff985b',
+    logo: alibabaCloudLogo,
+    region: 'cn-hangzhou',
+    endpoint: 'https://s3.oss-cn-hangzhou.aliyuncs.com',
+    bucket: 'studio-media',
+  },
+  cos: {
+    title: '腾讯 COS',
+    color: '#79b5ff',
+    logo: tencentCloudLogo,
+    region: 'ap-guangzhou',
+    endpoint: 'https://cos.ap-guangzhou.myqcloud.com',
+    bucket: 'studio-media-1250000000',
+  },
+  kodo: {
+    title: '七牛 Kodo',
+    color: '#73d3e6',
+    logo: qiniuLogo,
+    region: 'cn-east-1',
+    endpoint: 'https://s3.cn-east-1.qiniucs.com',
+    bucket: 'S3 空间名',
+  },
+} as const
+
+type Provider = keyof typeof vendors
+
+interface StorageFields {
+  provider: Provider
+  name: string
+  bucket: string
+  region: string
+  endpoint: string
+}
+
+interface StorageItem extends StorageFields {
+  hasCredentials: boolean
+  status: 'untested' | 'passed' | 'failed'
+  isDefault: boolean
+  testMessage?: string
+}
+
+const providers = Object.keys(vendors) as Provider[]
+const statusLabels = { untested: '未验证', passed: '连接正常', failed: '连接失败' }
+
+async function requestStorage<T>(method: string, data?: object, provider?: Provider): Promise<T> {
+  const query = provider
+    ? `?provider=${provider}`
+    : ''
+  const response = await fetch(`/api/storage-configs${query}`, {
+    method,
+    ...(data && {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    }),
+  })
+  const result = await response.json().catch(() => null)
+  if (!response.ok || !result)
+    throw new Error(result?.error ?? '无法访问对象存储配置。')
+  return result
+}
+
+function StorageMark({ provider, compact = false }: { provider: Provider, compact?: boolean }): JSX.Element {
+  const vendor = vendors[provider]
+  return (
+    <span
+      aria-hidden="true"
+      className={`grid shrink-0 place-items-center ${compact ? 'size-6 rounded-md' : 'size-9 rounded-lg'}`}
+      style={{ backgroundColor: `color-mix(in srgb, ${vendor.color} 13%, transparent)` }}
+    >
+      <img src={vendor.logo} alt="" className={compact ? 'size-4' : 'size-6'} />
+    </span>
+  )
+}
+
+function CardActions({ item, busy, onEdit, onDelete, onAction }: {
+  item: StorageItem
+  busy: boolean
+  onEdit: () => void
+  onDelete: () => void
+  onAction: (action: 'test' | 'default') => void
+}): JSX.Element {
+  return (
+    <Group className="absolute top-2 right-2" gap={3} wrap="nowrap">
+      <Tooltip label="编辑">
+        <ActionIcon variant="subtle" color="gray" size={25} disabled={busy} aria-label={`编辑 ${item.name}`} onClick={onEdit}>
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="m14 6 4 4M5 19l4-.7L20 7l-4-4L5.7 14.8Z" /></svg>
+        </ActionIcon>
+      </Tooltip>
+      <Tooltip label="测试连接">
+        <ActionIcon variant="subtle" color="gray" size={25} disabled={busy} aria-label={`测试连接 ${item.name}`} onClick={() => onAction('test')}>
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M9 7h6v5a3 3 0 0 1-6 0V7Zm1-4v4m4-4v4m-2 8v6" />
+          </svg>
+        </ActionIcon>
+      </Tooltip>
+      <Tooltip label={item.isDefault ? '已设为默认' : '设为默认'}>
+        <ActionIcon variant="subtle" color="gray" size={25} disabled={busy || item.status !== 'passed' || item.isDefault} aria-label={`${item.isDefault ? '已设为默认' : '设为默认'} ${item.name}`} onClick={() => onAction('default')}>
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="12" cy="12" r="9" fill={item.isDefault ? 'currentColor' : 'none'} />
+            <path d="m8 12 2.5 2.5L16 9" stroke={item.isDefault ? 'var(--mantine-color-dark-7)' : 'currentColor'} />
+          </svg>
+        </ActionIcon>
+      </Tooltip>
+      <Tooltip label="删除">
+        <ActionIcon variant="subtle" color="red" size={25} disabled={busy} aria-label={`删除 ${item.name}`} onClick={onDelete}>
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5" />
+          </svg>
+        </ActionIcon>
+      </Tooltip>
+    </Group>
+  )
+}
+
+export function StorageConsole(): JSX.Element {
+  const [items, setItems] = useState<StorageItem[]>([])
+  const [ready, setReady] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const [choosing, setChoosing] = useState(false)
+  const [providerChoice, setProviderChoice] = useState<string | null>(null)
+  const [draft, setDraft] = useState<StorageFields>()
+  const [removal, setRemoval] = useState<StorageItem>()
+  const [busy, setBusy] = useState(false)
+  const [testing, setTesting] = useState<Provider>()
+  const [error, setError] = useState('')
+  const [formError, setFormError] = useState('')
+  const available = providers.filter(provider => !items.some(item => item.provider === provider))
+  const editing = items.find(item => item.provider === draft?.provider)
+
+  useEffect(() => {
+    let active = true
+    void requestStorage<{ items: StorageItem[] }>('GET').then((result) => {
+      if (active) {
+        setItems(result.items)
+        setReady(true)
+      }
+    }).catch((cause: Error) => {
+      if (active)
+        setError(cause.message)
+    })
+    return () => {
+      active = false
+    }
+  }, [attempt])
+
+  function open(provider: Provider, item?: StorageItem): void {
+    const vendor = vendors[provider]
+    setFormError('')
+    setDraft(item ?? {
+      provider,
+      name: vendor.title,
+      bucket: '',
+      region: vendor.region,
+      endpoint: vendor.endpoint,
+    })
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault()
+    if (!draft || busy)
+      return
+    setBusy(true)
+    setFormError('')
+    const data = Object.fromEntries(new FormData(event.currentTarget))
+    try {
+      const { item } = await requestStorage<{ item: StorageItem }>('PUT', { provider: draft.provider, ...data })
+      setItems(current => [
+        ...current.filter(existing => existing.provider !== item.provider),
+        item,
+      ])
+      setDraft(undefined)
+    }
+    catch (cause) {
+      setFormError((cause as Error).message)
+    }
+    finally {
+      setBusy(false)
+    }
+  }
+
+  async function runAction(provider: Provider, action: 'test' | 'default'): Promise<void> {
+    setBusy(true)
+    setError('')
+    if (action === 'test')
+      setTesting(provider)
+    try {
+      const { item } = await requestStorage<{ item: StorageItem }>('POST', { provider, action })
+      if (action === 'test' && item.status === 'failed')
+        setError(item.testMessage ?? '连接测试失败。')
+      setItems(current => current.map(existing => existing.provider === item.provider
+        ? item
+        : action === 'default'
+          ? { ...existing, isDefault: false }
+          : existing))
+    }
+    catch (cause) {
+      setError((cause as Error).message)
+    }
+    finally {
+      setTesting(undefined)
+      setBusy(false)
+    }
+  }
+
+  async function remove(): Promise<void> {
+    if (!removal || busy)
+      return
+    setBusy(true)
+    setFormError('')
+    try {
+      await requestStorage('DELETE', undefined, removal.provider)
+      setItems(current => current.filter(item => item.provider !== removal.provider))
+      setRemoval(undefined)
+    }
+    catch (cause) {
+      setFormError((cause as Error).message)
+    }
+    finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="min-h-dvh bg-[#161616] text-[#f1f1f2] sm:grid sm:grid-cols-[208px_minmax(0,1fr)]">
+      <aside className="border-white/8 bg-[#121212] px-4 py-5 sm:min-h-dvh sm:border-e" aria-label="控制台侧栏">
+        <Link to="/" className="inline-flex items-center gap-2 text-sm text-[#aaaab0] no-underline hover:text-white">← 返回创作台</Link>
+        <h2 className="mt-8 mb-4 px-2 text-base font-semibold">控制台</h2>
+        <nav aria-label="控制台导航">
+          <Link to="/console" aria-current="page" className="flex items-center gap-2 rounded-lg bg-[#28282b] px-3 py-2 text-sm text-white no-underline">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
+              <ellipse cx="12" cy="5" rx="8" ry="3" />
+              <path d="M4 5v14C4 23 20 23 20 19V5M4 12c0 4 16 4 16 0" />
+            </svg>
+            对象存储
+          </Link>
+        </nav>
+      </aside>
+      <main className="px-5 py-7 sm:px-8 sm:py-9">
+        <h1 className="m-0 mb-6 text-[23px] font-semibold">对象存储</h1>
+        {error && (
+          <div role="alert" className="mb-4 text-sm text-[#ffaaa7]">
+            {error}
+            {!ready && (
+              <Button
+                size="compact-xs"
+                variant="subtle"
+                onClick={() => {
+                  setError('')
+                  setAttempt(value => value + 1)
+                }}
+              >
+                重试
+              </Button>
+            )}
+          </div>
+        )}
+        {!ready && !error && <p role="status" className="text-sm text-[#a0a0a6]">正在读取配置…</p>}
+        {ready && (
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              title={available.length ? undefined : '所有厂商均已接入'}
+              disabled={busy || !available.length}
+              onClick={() => {
+                setProviderChoice(null)
+                setChoosing(true)
+              }}
+              className="grid aspect-video w-full cursor-pointer place-content-center justify-items-center gap-1 rounded-xl border border-dashed border-white/20 bg-[#232323] text-sm text-[#e9e9eb] hover:bg-[#2d2d2d] disabled:cursor-default disabled:opacity-50"
+            >
+              <span className="text-[26px] leading-none text-[#a7a7aa]" aria-hidden="true">+</span>
+              创建配置
+            </button>
+            {items.map(item => (
+              <article key={item.provider} className="relative min-w-0">
+                <button
+                  type="button"
+                  className="grid aspect-video w-full cursor-pointer place-content-center justify-items-center gap-1 rounded-xl border border-white/6 bg-[#232323] px-2 text-center text-[#f1f1f2] hover:bg-[#2d2d2d] disabled:cursor-default"
+                  aria-label={`打开 ${item.name} 配置`}
+                  disabled={busy}
+                  onClick={() => open(item.provider, item)}
+                >
+                  <span className="flex w-fit min-w-0 max-w-full items-center gap-2">
+                    <StorageMark provider={item.provider} compact />
+                    <strong className="min-w-0 truncate text-sm">{item.name}</strong>
+                  </span>
+                  <span className="max-w-full truncate text-xs text-[#a5a5aa]" title={item.bucket}>{item.bucket}</span>
+                  <span
+                    title={item.testMessage}
+                    className={`max-w-full truncate text-[11px] ${item.status === 'failed'
+                      ? 'text-[#ffaaa7]'
+                      : 'text-[#a5a5aa]'}`}
+                  >
+                    {testing === item.provider
+                      ? '测试中…'
+                      : statusLabels[item.status]}
+                    {item.isDefault && ' · 默认'}
+                  </span>
+                </button>
+                <CardActions
+                  item={item}
+                  busy={busy}
+                  onEdit={() => open(item.provider, item)}
+                  onDelete={() => {
+                    setFormError('')
+                    setRemoval(item)
+                  }}
+                  onAction={action => void runAction(item.provider, action)}
+                />
+              </article>
+            ))}
+          </div>
+        )}
+      </main>
+      <Modal opened={choosing} title="创建配置" centered onClose={() => setChoosing(false)}>
+        <Stack gap="md">
+          <Select
+            aria-label="云厂商"
+            placeholder="请选择云厂商"
+            data={available.map(value => ({ value, label: vendors[value].title }))}
+            value={providerChoice}
+            onChange={setProviderChoice}
+            leftSection={providerChoice && <StorageMark provider={providerChoice as Provider} compact />}
+            renderOption={({ option }) => (
+              <Group gap="xs" wrap="nowrap">
+                <StorageMark provider={option.value as Provider} compact />
+                {option.label}
+              </Group>
+            )}
+          />
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setChoosing(false)}>取消</Button>
+            <Button
+              color="gray"
+              disabled={!providerChoice}
+              onClick={() => {
+                const provider = available.find(value => value === providerChoice)
+                if (!provider)
+                  return
+                setChoosing(false)
+                open(provider)
+              }}
+            >
+              确认
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+      <Drawer
+        opened={!!draft}
+        position="right"
+        size="min(440px, 100vw)"
+        title={draft
+          ? `配置${vendors[draft.provider].title}`
+          : '配置对象存储'}
+        onClose={() => {
+          if (!busy)
+            setDraft(undefined)
+        }}
+        classNames={{ content: 'bg-[#1d1d1f]!', header: 'bg-[#1d1d1f]!' }}
+      >
+        {draft && (
+          <form key={draft.provider} onSubmit={event => void save(event)}>
+            <Stack gap="md">
+              <TextInput name="name" label="配置名称" defaultValue={draft.name} required />
+              <TextInput name="bucket" label="Bucket" defaultValue={draft.bucket} placeholder={vendors[draft.provider].bucket} required />
+              <TextInput name="region" label="Region" defaultValue={draft.region} required />
+              <TextInput name="endpoint" label="S3 Endpoint" type="url" defaultValue={draft.endpoint} required />
+              <TextInput
+                name="accessKeyId"
+                label={draft.provider === 'cos'
+                  ? 'Secret ID'
+                  : 'Access Key ID'}
+                placeholder={editing?.hasCredentials ? '已配置，留空保留' : undefined}
+                autoComplete="off"
+                required={!editing?.hasCredentials}
+              />
+              <PasswordInput name="secretAccessKey" label="Secret Key" placeholder={editing?.hasCredentials ? '已配置，留空保留' : undefined} autoComplete="new-password" required={!editing?.hasCredentials} />
+              {formError && <p role="alert" className="m-0 text-sm text-[#ffaaa7]">{formError}</p>}
+              <Group justify="flex-end" mt="md">
+                <Button type="button" variant="default" disabled={busy} onClick={() => setDraft(undefined)}>取消</Button>
+                <Button type="submit" color="gray" loading={busy}>保存配置</Button>
+              </Group>
+            </Stack>
+          </form>
+        )}
+      </Drawer>
+      <Modal
+        opened={!!removal}
+        title="删除配置"
+        centered
+        onClose={() => {
+          if (!busy)
+            setRemoval(undefined)
+        }}
+      >
+        <p className="text-sm">
+          删除「
+          {removal?.name}
+          」的存储配置？
+        </p>
+        {formError && <p role="alert" className="text-sm text-[#ffaaa7]">{formError}</p>}
+        <Group justify="flex-end">
+          <Button variant="default" disabled={busy} onClick={() => setRemoval(undefined)}>取消</Button>
+          <Button color="red" loading={busy} onClick={() => void remove()}>删除</Button>
+        </Group>
+      </Modal>
+    </div>
+  )
+}

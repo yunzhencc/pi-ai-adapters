@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import sharp from 'sharp'
 import { it, vi } from 'vitest'
 import { readGenerations, readHistory, readSessionMode } from '../src/server/history'
 import { generateMedia, resolveReferences, serveMedia, uploadReference } from '../src/server/media'
+import { readMediaObject } from '../src/server/media-storage'
+import { getMediaFiles } from '../src/server/storage-config'
 
 const { generateImages } = vi.hoisted(() => ({
   generateImages: vi.fn(),
@@ -55,26 +58,59 @@ it('validates uploads and resolves the stored bytes only in the uploading sessio
     assert.deepEqual(references.map(reference => Buffer.byteLength(reference.data, 'base64')), [header.length, limit])
     assert.deepEqual(readHistory('owner'), [])
     assert.equal(readSessionMode('owner'), null)
-    const preview = await serveMedia(new Request(`http://localhost/api/images?file=${file}`))
+    const preview = await serveMedia(new Request(`http://localhost/api/images?sessionId=owner&file=${file}`))
+    for (const suffix of ['', '&size=128']) {
+      assert.equal((await serveMedia(new Request(`http://localhost/api/images?file=${file}${suffix}`))).status, 404)
+      assert.equal((await serveMedia(new Request(`http://localhost/api/images?sessionId=other&file=${file}${suffix}`))).status, 404)
+    }
+    assert.equal(preview.headers.get('cache-control'), 'private, no-store')
     assert.equal(preview.headers.get('content-type'), 'image/png')
     assert.equal(Buffer.from(await preview.arrayBuffer()).toString('base64'), png)
 
-    for (const variant of ['chip', 'preview']) {
-      const request = () => new Request(`http://localhost/api/images?file=${file}&variant=${variant}`)
+    const portrait = await sharp({
+      create: {
+        width: 640,
+        height: 2560,
+        channels: 3,
+        background: 'white',
+      },
+    }).png().toBuffer()
+    const { file: portraitFile } = await (await upload(new Blob([
+      new Uint8Array(portrait),
+    ]))).json()
+    for (const size of [128, 256, 512, 1024, 2048]) {
+      const request = () => new Request(`http://localhost/api/images?sessionId=owner&file=${file}&size=${size}`)
       const thumbnail = await serveMedia(request())
+      const portraitResponse = await serveMedia(new Request(`http://localhost/api/images?sessionId=owner&file=${portraitFile}&size=${size}`))
+      const { width, height } = await sharp(Buffer.from(await portraitResponse.arrayBuffer())).metadata()
+      assert.deepEqual([width, height], [size / 4, size])
       assert.equal(thumbnail.status, 200)
       assert.equal(thumbnail.headers.get('content-type'), 'image/webp')
       const bytes = Buffer.from(await thumbnail.arrayBuffer())
+      const small = await sharp(bytes).metadata()
+      assert.deepEqual([small.width, small.height], [2, 2])
       assert.equal(bytes.toString('ascii', 8, 12), 'WEBP')
-      assert.deepEqual(readFileSync(join(dir, 'images', `${file}.${variant}.webp`)), bytes)
+      assert.deepEqual(await readMediaObject('image', `${file}.${size}.webp`), bytes)
       assert.deepEqual(Buffer.from(await (await serveMedia(request())).arrayBuffer()), bytes)
     }
 
+    for (const [query, size] of [
+      ['variant=chip', 128],
+      ['variant=preview', 512],
+      ['size=513', 1024],
+      ['size=4096', 2048],
+      ['size=0', 512],
+    ]) {
+      const response = await serveMedia(new Request(`http://localhost/api/images?sessionId=owner&file=${file}&${query}`))
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), await readMediaObject('image', `${file}.${size}.webp`))
+    }
+
     const prompt = 'Draw 图片1 again'
-    const generate = (id: string, offset = 5) => generateMedia(new Request(`http://localhost/api/images?sessionId=${id}`, {
+    const generate = (id: string, offset = 5, model?: string) => generateMedia(new Request(`http://localhost/api/images?sessionId=${id}`, {
       method: 'POST',
       body: JSON.stringify({
         prompt,
+        model,
         references: [file],
         referencePositions: [
           { offset, referenceIndex: 0 },
@@ -100,6 +136,32 @@ it('validates uploads and resolves the stored bytes only in the uploading sessio
     assert.deepEqual(generateImages.mock.lastCall?.[0].references, [
       { data: png, mimeType: 'image/png' },
     ])
+
+    const url = 'https://storage.example/private-image?signature=temporary'
+    const sign = vi.spyOn(getMediaFiles().files, 'url').mockResolvedValue(url)
+    const kling = 'kling/kling-image-4.0'
+    assert.equal((await generate('stranger', 5, kling)).status, 400)
+    assert.equal(sign.mock.calls.length, 0)
+    generateImages.mockResolvedValueOnce({
+      stopReason: 'stop',
+      output: [
+        { type: 'image', mimeType: 'image/png', data: png },
+      ],
+    })
+    const signedGeneration = await generate('owner', 5, kling)
+    assert.equal(signedGeneration.status, 200)
+    assert.deepEqual(sign.mock.calls, [
+      [
+        `pi-agent/media/images/${file}`,
+        { expiresIn: 900 },
+      ],
+    ])
+    assert.deepEqual(generateImages.mock.lastCall?.[0].references, [
+      { url },
+    ])
+    assert.equal(JSON.stringify(await signedGeneration.json()).includes(url), false)
+    assert.equal(JSON.stringify(readGenerations('owner')).includes(url), false)
+    sign.mockRestore()
   }
   finally {
     vi.unstubAllEnvs()

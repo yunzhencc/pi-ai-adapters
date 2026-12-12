@@ -83,6 +83,29 @@ export type QiniuKlingO1VideoInput = {
   keepAudio?: boolean
 })
 
+export const qiniuSeedance25FlashModel = 'bytedance/doubao-seedance-2-5-flash-261115'
+
+export type QiniuSeedance25FlashVideoInput = {
+  prompt: string
+  duration?: number | 'auto'
+  resolution?: '480p' | '720p'
+  generateAudio?: boolean
+  autoCreateAssets?: boolean
+} & ({
+  type: 'text'
+  aspectRatio?: 'auto' | '16:9' | '4:3' | '1:1' | '3:4' | '9:16' | '21:9'
+} | {
+  type: 'image'
+  imageUrl: string
+  tailImageUrl?: string
+} | {
+  type: 'reference'
+  aspectRatio?: 'auto' | '16:9' | '4:3' | '1:1' | '3:4' | '9:16' | '21:9'
+  imageUrls?: readonly string[]
+  videoUrls?: readonly string[]
+  audioUrls?: readonly string[]
+})
+
 export type QiniuWanVideoModel = 'alibaba/wan-3.0' | 'alibaba/wan-3.0-prime'
 
 export interface QiniuWanVideoReference {
@@ -154,8 +177,11 @@ function wanVideoRequest(input: QiniuWanVideoInput): Record<string, unknown> {
 export function createQiniuVideoClient(config: QiniuVideoClientOptions & { model: QiniuWanVideoModel }): VideoQueueClient<QiniuWanVideoInput, FalVideoQueueTicket>
 export function createQiniuVideoClient(config: QiniuVideoClientOptions & { model: 'kling-v2-6' }): VideoQueueClient<QiniuKling26VideoInput, FalVideoQueueTicket>
 export function createQiniuVideoClient(config: QiniuVideoClientOptions & { model: 'kling-video-o1' }): VideoQueueClient<QiniuKlingO1VideoInput, FalVideoQueueTicket>
+export function createQiniuVideoClient(config: QiniuVideoClientOptions & { model: typeof qiniuSeedance25FlashModel }): VideoQueueClient<QiniuSeedance25FlashVideoInput, FalVideoQueueTicket>
 export function createQiniuVideoClient(config: QiniuVideoClientOptions & { model?: undefined }): VideoQueueClient<QiniuKlingVideoInput, FalVideoQueueTicket>
-export function createQiniuVideoClient(config: QiniuVideoClientOptions & { model?: QiniuWanVideoModel | 'kling-v2-6' | 'kling-video-o1' }): VideoQueueClient<QiniuKlingVideoInput, FalVideoQueueTicket> | VideoQueueClient<QiniuKling26VideoInput, FalVideoQueueTicket> | VideoQueueClient<QiniuWanVideoInput, FalVideoQueueTicket> | VideoQueueClient<QiniuKlingO1VideoInput, FalVideoQueueTicket> {
+export function createQiniuVideoClient(config: QiniuVideoClientOptions & { model?: QiniuWanVideoModel | 'kling-v2-6' | 'kling-video-o1' | typeof qiniuSeedance25FlashModel }): VideoQueueClient<QiniuKlingVideoInput, FalVideoQueueTicket> | VideoQueueClient<QiniuKling26VideoInput, FalVideoQueueTicket> | VideoQueueClient<QiniuWanVideoInput, FalVideoQueueTicket> | VideoQueueClient<QiniuKlingO1VideoInput, FalVideoQueueTicket> | VideoQueueClient<QiniuSeedance25FlashVideoInput, FalVideoQueueTicket> {
+  if (config.model === qiniuSeedance25FlashModel)
+    return createSeedance25FlashVideoClient(config)
   if (config.model === 'kling-video-o1')
     return createKlingO1VideoClient(config)
   if (config.model === 'kling-v2-6')
@@ -196,6 +222,57 @@ function createWanVideoClient(config: QiniuVideoClientOptions, model: QiniuWanVi
   return {
     async submit(input, options) {
       return queue.submit(`${model}/${input.type}-to-video`, wanVideoRequest(input), { ...options, requestRoute: model })
+    },
+    ...qiniuVideoResults(queue),
+  }
+}
+
+function createSeedance25FlashVideoClient(config: QiniuVideoClientOptions): VideoQueueClient<QiniuSeedance25FlashVideoInput, FalVideoQueueTicket> {
+  const queue = qiniuVideoQueue(config, 'Key')
+  const route = 'bytedance/seedance-2.5'
+  return {
+    async submit(input, options) {
+      const { prompt, duration } = input
+      if (!prompt.trim())
+        throw new Error('Seedance 2.5 Flash requires a prompt')
+      if (typeof duration === 'number' && (!Number.isInteger(duration) || duration < 4 || duration > 30))
+        throw new Error('Seedance 2.5 Flash duration must be 4–30 seconds or auto')
+
+      const payload = {
+        prompt,
+        resolution: input.resolution,
+        duration: duration?.toString(),
+        generate_audio: input.generateAudio,
+        auto_create_assets: input.autoCreateAssets,
+      }
+      const submitOptions = { ...options, requestRoute: route }
+      if (input.type === 'image') {
+        if (!input.imageUrl.trim())
+          throw new Error('Seedance 2.5 Flash requires a first frame')
+        return queue.submit(`${route}/flash/image-to-video`, {
+          ...payload,
+          image_url: input.imageUrl,
+          end_image_url: input.tailImageUrl,
+        }, submitOptions)
+      }
+      if (input.type === 'reference') {
+        const { imageUrls, videoUrls, audioUrls } = input
+        if (!imageUrls?.length && !videoUrls?.length && !audioUrls?.length)
+          throw new Error('Seedance 2.5 Flash requires at least one reference')
+        if ((imageUrls?.length ?? 0) > 10 || (videoUrls?.length ?? 0) > 5 || (audioUrls?.length ?? 0) > 5)
+          throw new Error('Seedance 2.5 Flash accepts at most 10 images, 5 videos and 5 audio references')
+        return queue.submit(`${route}/flash/reference-to-video`, {
+          ...payload,
+          aspect_ratio: input.aspectRatio,
+          image_urls: imageUrls,
+          video_urls: videoUrls,
+          audio_urls: audioUrls,
+        }, submitOptions)
+      }
+      return queue.submit(`${route}/flash/text-to-video`, {
+        ...payload,
+        aspect_ratio: input.aspectRatio,
+      }, submitOptions)
     },
     ...qiniuVideoResults(queue),
   }

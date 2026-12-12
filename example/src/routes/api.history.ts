@@ -70,9 +70,11 @@ export const Route = createFileRoute('/api/history')({
             title: readThreadTitle(threadId),
           } satisfies ConversationHistory)
         }
+        const messages = readHistory(threadId)
+        const generations = readGenerations(threadId)
         return Response.json({
-          messages: readHistory(threadId),
-          generations: readGenerations(threadId),
+          messages,
+          generations,
           mode: readSessionMode(threadId),
         } satisfies ConversationHistory)
       },

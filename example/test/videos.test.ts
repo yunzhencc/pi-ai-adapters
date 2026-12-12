@@ -1,13 +1,15 @@
 import type { VideoMode, VideoSettings } from '../src/shared/model'
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { it, vi } from 'vitest'
 import { readHistory, saveMediaExchange } from '../src/server/history'
 import { generateMedia, serveMedia } from '../src/server/media'
+import { getMediaFiles } from '../src/server/storage-config'
 import { normalizeVideoSettings, selectVideoMode, videoModeOptions } from '../src/shared/model'
+import { adapter } from './media-storage-fixture'
 
 const { createVideoClient, submit, waitForResult } = vi.hoisted(() => ({
   createVideoClient: vi.fn(),
@@ -96,7 +98,7 @@ it('retries video downloads and serves the saved MP4 with byte ranges', async ()
     })
     assert.deepEqual(readHistory('first'), [])
     assert.equal(createVideoClient.mock.lastCall?.[0].model, 'alibaba/wan-3.0-prime')
-    assert.deepEqual(readdirSync(join(directory, 'videos')), [])
+    assert.equal(adapter.raw.size, 0)
 
     const response = await generateMedia(request('kling-v2-6', {
       aspectRatio: '9:16',
@@ -119,7 +121,7 @@ it('retries video downloads and serves the saved MP4 with byte ranges', async ()
       aspectRatio: '9:16',
       generateAudio: false,
     })
-    const url = `http://localhost/api/videos?file=${assistant.video}`
+    const url = `http://localhost/api/videos?sessionId=first&file=${assistant.video}`
     const full = await serveMedia(new Request(url), 'video')
     assert.equal(full.headers.get('content-type'), 'video/mp4')
     assert.deepEqual(new Uint8Array(await full.arrayBuffer()), mp4)
@@ -133,6 +135,8 @@ it('retries video downloads and serves the saved MP4 with byte ranges', async ()
     assert.equal((await serveMedia(new Request(url, {
       headers: { Range: 'bytes=12-' },
     }), 'video')).status, 416)
+
+    assert.equal((await serveMedia(new Request(url.replace('sessionId=first', 'sessionId=other')), 'video')).status, 404)
 
     waitForResult.mockResolvedValueOnce({ url: 'http://127.0.0.1/clip.mp4' })
     assert.equal((await generateMedia(request(), 'video')).status, 502)
@@ -157,6 +161,32 @@ it('retries video downloads and serves the saved MP4 with byte ranges', async ()
     assert.deepEqual(submit.mock.lastCall?.[0].media, [
       { type: 'reference_image', url: `data:image/png;base64,${png}` },
     ])
+
+    const modelUrl = 'https://storage.example/video?signature=temporary'
+    const sign = vi.spyOn(getMediaFiles().files, 'url').mockResolvedValue(modelUrl)
+    const seedance = (sessionId: string) => generateMedia(new Request(`http://localhost/api/videos?sessionId=${sessionId}`, {
+      method: 'POST',
+      body: JSON.stringify({
+        model: 'bytedance/doubao-seedance-2-5-flash-261115',
+        prompt: '继续这段视频',
+        sourceVideo: assistant.video,
+        videoMode: 'reference',
+      }),
+    }), 'video')
+    assert.equal((await seedance('other')).status, 400)
+    assert.equal(sign.mock.calls.length, 0)
+    fetch.mockResolvedValueOnce(new Response(mp4))
+    const continued = await seedance('first')
+    assert.equal(continued.status, 200)
+    assert.deepEqual(sign.mock.calls, [
+      [
+        `pi-agent/media/videos/${assistant.video}`,
+        { expiresIn: 900 },
+      ],
+    ])
+    assert.deepEqual(submit.mock.lastCall?.[0].videoUrls, [modelUrl])
+    assert.equal(JSON.stringify(await continued.json()).includes(modelUrl), false)
+    sign.mockRestore()
   }
   finally {
     vi.unstubAllGlobals()
@@ -170,12 +200,14 @@ it('enables video modes from the selected model and attached media', () => {
     .filter(option => !option.reason)
     .map(option => option.mode)
   assert.deepEqual(enabled(0, false), ['text'])
-  assert.deepEqual(enabled(1, false), ['reference', 'image'])
+  assert.deepEqual(enabled(1, false), ['reference', 'image', 'start-end'])
   assert.deepEqual(enabled(2, false), ['reference', 'start-end'])
   assert.deepEqual(enabled(4, false), ['reference'])
-  assert.deepEqual(enabled(2, true), ['edit'])
+  assert.deepEqual(enabled(0, true), ['reference', 'edit'])
+  assert.deepEqual(enabled(2, true), ['reference', 'edit'])
+  assert.equal(selectVideoMode('kling-video-o1', 0, true, 'edit'), 'edit')
   assert.equal(selectVideoMode('kling-video-o1', 2, false, 'start-end'), 'start-end')
-  assert.equal(selectVideoMode('kling-video-o1', 1, false, 'start-end'), 'reference')
+  assert.equal(selectVideoMode('kling-video-o1', 1, false, 'start-end'), 'start-end')
   assert.equal(selectVideoMode('alibaba/wan-3.0', 2, false, 'start-end'), 'reference')
   assert.equal(selectVideoMode('alibaba/wan-3.0', 0, true), undefined)
   assert.equal(selectVideoMode('kling-v2-6', 1, false), undefined)
@@ -221,9 +253,7 @@ it('submits O1 frames and video editing, preserves inputs for replay and checks 
     const sourceVideo = await upload('video', new File([
       new Uint8Array(sourceBytes),
     ], 'source.mp4'))
-    assert.equal((await run('start-end', {
-      references: [start],
-    })).status, 400)
+    assert.equal((await run('start-end')).status, 400)
     assert.equal((await run('text', {
       references: [start],
     })).status, 400)
@@ -242,6 +272,11 @@ it('submits O1 frames and video editing, preserves inputs for replay and checks 
       imageUrl: startUrl,
       tailImageUrl: undefined,
     })
+    const singleFrameInput = submit.mock.lastCall?.[0]
+    assert.equal((await run('start-end', {
+      references: [start],
+    })).status, 200)
+    assert.deepEqual(submit.mock.lastCall?.[0], singleFrameInput)
     assert.equal((await run('start-end', {
       references: [start, end],
     })).status, 200)
@@ -271,6 +306,21 @@ it('submits O1 frames and video editing, preserves inputs for replay and checks 
     assert.equal((await run('edit', { sourceVideo: assistant.video })).status, 200)
 
     const link = 'https://example.com/source.mp4'
+    assert.equal((await run('reference', { sourceVideo: link })).status, 200)
+    assert.deepEqual(submit.mock.lastCall?.[0], {
+      type: 'video-reference',
+      prompt: 'A river in motion',
+      duration: 5,
+      aspectRatio: '16:9',
+      videoUrl: link,
+      imageUrls: undefined,
+    })
+    assert.equal((await run('reference', {
+      sourceVideo,
+      references: [start],
+    })).status, 200)
+    assert.equal(submit.mock.lastCall?.[0].type, 'video-reference')
+    assert.deepEqual(submit.mock.lastCall?.[0].imageUrls, [startUrl])
     assert.equal((await run('edit', { sourceVideo: link })).status, 200)
     assert.equal(submit.mock.lastCall?.[0].videoUrl, link)
     assert.ok((deleteThread('o1') as { kind: string, filename: string }[]).some(file => file.kind === 'video' && file.filename === sourceVideo))

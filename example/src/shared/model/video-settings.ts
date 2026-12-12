@@ -1,6 +1,8 @@
-import type { QiniuWanVideoInput, QiniuWanVideoModel } from 'pi-ai-adapters/qiniu'
+import type { qiniuSeedance25FlashModel, QiniuWanVideoInput, QiniuWanVideoModel } from 'pi-ai-adapters/qiniu'
 
-export type VideoModelId = QiniuWanVideoModel | 'kling-video-o1' | 'kling-v2-6' | 'kling-v2-5-turbo'
+const seedance25FlashModel: typeof qiniuSeedance25FlashModel = 'bytedance/doubao-seedance-2-5-flash-261115'
+
+export type VideoModelId = typeof qiniuSeedance25FlashModel | QiniuWanVideoModel | 'kling-video-o1' | 'kling-v2-6' | 'kling-v2-5-turbo'
 export const videoModeLabels = {
   'text': '文生视频',
   'reference': '全能参考',
@@ -12,18 +14,21 @@ export const videoModeLabels = {
 export type VideoMode = keyof typeof videoModeLabels
 
 export function videoModeOptions(model: VideoModelId, images: number, hasVideo: boolean): { mode: VideoMode, reason?: string }[] {
+  const supportsVideoReference = videoCapabilities(model).videoSource !== undefined
   const reasons: Partial<Record<VideoMode, string>> = {
     ...(images || hasVideo
       ? { text: '请先移除已连接的素材' }
       : {}),
-    ...(!images || hasVideo
-      ? { reference: '需要至少一张图片，且不能有源视频' }
+    ...(!(images || (hasVideo && supportsVideoReference)) || (hasVideo && !supportsVideoReference)
+      ? {
+          reference: supportsVideoReference ? '需要至少一张参考图或一段参考视频' : '需要至少一张图片，且不能有源视频',
+        }
       : {}),
     ...(images !== 1 || hasVideo
       ? { image: '需要一张首帧图片，且不能有源视频' }
       : {}),
-    ...(images !== 2 || hasVideo
-      ? { 'start-end': '需要两张图片，按引用顺序作为首帧和尾帧' }
+    ...(images < 1 || images > 2 || hasVideo
+      ? { 'start-end': '需要一张首帧图，可附加一张尾帧图，且不能有源视频' }
       : {}),
     ...(!hasVideo
       ? { edit: '需要一段源视频，可附加参考图' }
@@ -73,10 +78,27 @@ interface VideoCapabilities {
   audio: boolean
   modes: readonly VideoMode[]
   counts: readonly number[]
+  videoSource?: 'local-or-url'
 }
 
 export function videoCapabilities(model: VideoModelId): VideoCapabilities {
   const wan = isWanModel(model)
+  if (model === seedance25FlashModel) {
+    return {
+      ratios: wanRatios,
+      resolutions: ['480P', '720P'],
+      durations: Array.from({ length: 27 }, (_, index) => index + 4),
+      audio: true,
+      modes: [
+        'text',
+        'reference',
+        'image',
+        'start-end',
+      ],
+      videoSource: 'local-or-url',
+      counts,
+    }
+  }
   return {
     ratios: wan ? wanRatios : klingRatios,
     resolutions: wan
@@ -97,6 +119,9 @@ export function videoCapabilities(model: VideoModelId): VideoCapabilities {
       : wan
         ? ['text', 'reference']
         : ['text'],
+    videoSource: model === 'kling-video-o1'
+      ? 'local-or-url'
+      : undefined,
     counts,
   }
 }

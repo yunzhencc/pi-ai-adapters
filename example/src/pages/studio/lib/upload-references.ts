@@ -61,7 +61,7 @@ export async function uploadReferences(editor: Editor, files: File[], threadId: 
   const key = new PluginKey<DecorationSet>('referenceUpload')
   const marker = document.createElement('button')
   marker.type = 'button'
-  marker.className = 'inline-image-reference attachment-chip mx-0.5 mb-1 gap-[5px] bg-[#202123] pr-[5px] pl-[3px] align-middle'
+  marker.className = 'attachment-chip mx-0.5 mb-1 gap-[5px] bg-[#202123] pr-[5px] pl-[3px] align-middle'
   marker.textContent = '上传中 ×'
   marker.title = '取消上传'
   marker.setAttribute('aria-label', '取消上传附件')
@@ -90,9 +90,19 @@ export async function uploadReferences(editor: Editor, files: File[], threadId: 
   try {
     const query = `sessionId=${encodeURIComponent(threadId)}&mode=${mode}`
     for (const upload of uploads) {
-      marker.textContent = upload.kind === 'document'
-        ? '正在解析文档… ×'
-        : '上传中 ×'
+      if (upload.kind === 'video') {
+        const spinner = document.createElement('span')
+        spinner.className = 'size-4 shrink-0 rounded-full border-2 border-white/20 border-t-white/85 motion-safe:animate-spin'
+        spinner.setAttribute('aria-hidden', 'true')
+        marker.replaceChildren(spinner, '视频1')
+        marker.setAttribute('aria-label', '视频1上传中，点击取消')
+      }
+      else {
+        marker.textContent = upload.kind === 'document'
+          ? '正在解析文档… ×'
+          : '上传中 ×'
+        marker.setAttribute('aria-label', '取消上传附件')
+      }
       const content = await uploadAttachment(upload, query, controller.signal)
       if (controller.signal.aborted || editor.isDestroyed)
         return
